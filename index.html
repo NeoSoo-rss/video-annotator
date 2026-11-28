@@ -3,9 +3,15 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
-<meta name="theme-color" content="#0b0d11">
+<meta name="theme-color" content="#080A10">
 <meta name="color-scheme" content="dark">
 <title>영상 타임코드 주석기</title>
+<link rel="manifest" href="manifest.webmanifest">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="영상 주석기">
+<link rel="apple-touch-icon" href="icon-192.png">
+<link rel="icon" type="image/svg+xml" href="icon.svg">
 <style>
   :root{
     --bg:#0b0d11; --bg2:#0f1319; --panel:#141920; --panel2:#1a2029; --panel3:#212a36;
@@ -368,6 +374,13 @@
     /* 위 영상+타임라인+재생 버튼은 스크롤해도 화면 위에 붙어 있고,
        아래(작성기+주석 목록)만 지나간다 → 목록을 아무리 내려도 영상이 사라지지 않는다 */
     header.top{position:relative}
+    /* 「⛶ 전체」+「영상 열기」 두 버튼이 한 줄에 들어가게 — 상단 바 높이를 늘리지 않는다 */
+    header.top{gap:8px; padding:9px 12px; padding-top:calc(9px + env(safe-area-inset-top)); flex-wrap:nowrap}
+    .brand{font-size:13px}
+    .fileinfo{flex:1 1 60px; font-size:12px}
+    .fileinfo .nm{max-width:28vw; font-size:13px}
+    .head-actions{gap:6px}
+    .head-actions .btn{height:36px; padding:0 10px; font-size:13px}
     .stage{
       position:sticky; top:0; z-index:30;
       margin:0; padding:8px 0 6px; gap:6px;
@@ -683,6 +696,7 @@
       <span class="pill save" id="saveState" hidden>자동 저장</span>
     </div>
     <div class="head-actions">
+      <button class="btn" id="btnFsTop" type="button" title="전체 화면" aria-label="전체 화면" aria-pressed="false">⛶ 전체</button>
       <button class="btn primary" id="btnOpenTop">📂 영상 열기</button>
     </div>
   </header>
@@ -2140,6 +2154,54 @@
     else if (el.webkitEnterFullscreen) el.webkitEnterFullscreen();
     else toast('이 브라우저는 전체 화면을 지원하지 않습니다.');
   });
+
+  /* ---------------- 상단 바 「⛶ 전체」 (앱 모드 전체 화면) ---------------- */
+  var btnFsTop = $('#btnFsTop');
+  var FS_HINT = '브라우저 메뉴 → 홈 화면에 추가를 누르면 주소창 없이 열립니다';
+  function fsElement(){
+    return document.fullscreenElement || document.webkitFullscreenElement || document.msFullscreenElement || null;
+  }
+  function fsRequest(){
+    var el = document.documentElement;
+    return el.requestFullscreen || el.webkitRequestFullscreen || el.msRequestFullscreen || null;
+  }
+  function fsExit(){
+    return document.exitFullscreen || document.webkitExitFullscreen || document.msExitFullscreen || null;
+  }
+  function syncFsButton(){
+    if (!btnFsTop) return;
+    var on = !!fsElement();
+    btnFsTop.textContent = on ? '⛶ 나가기' : '⛶ 전체';
+    btnFsTop.setAttribute('aria-pressed', on ? 'true' : 'false');
+  }
+  function toggleFullscreenTop(){
+    if (fsElement()){
+      var ex = fsExit();
+      if (ex){
+        try {
+          var r = ex.call(document);
+          if (r && r.catch) r.catch(function(){});
+        } catch(e){}
+      }
+      return;
+    }
+    var req = fsRequest();
+    if (!req){
+      toast(FS_HINT, null, null, 7000);
+      return;
+    }
+    try {
+      var p = req.call(document.documentElement);
+      if (p && p.catch) p.catch(function(){ toast('전체 화면을 열 수 없어요. ' + FS_HINT, null, null, 7000); });
+    } catch(e){
+      toast('전체 화면을 열 수 없어요. ' + FS_HINT, null, null, 7000);
+    }
+  }
+  if (btnFsTop) btnFsTop.addEventListener('click', toggleFullscreenTop);
+  ['fullscreenchange', 'webkitfullscreenchange', 'msfullscreenchange'].forEach(function(ev){
+    document.addEventListener(ev, syncFsButton);
+  });
+  syncFsButton();
   $$('#speeds .rate').forEach(function(b){
     b.addEventListener('click', function(){
       var r = parseFloat(b.dataset.rate);

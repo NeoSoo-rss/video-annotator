@@ -1,0 +1,32 @@
+{
+  "name": "깐부 영상 주석기",
+  "short_name": "영상 주석기",
+  "description": "영상 파일을 브라우저에서 열어 타임코드별로 주석을 남기는 웹 앱. 영상은 서버로 전송되지 않습니다.",
+  "lang": "ko",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#080A10",
+  "theme_color": "#080A10",
+  "icons": [
+    {
+      "src": "icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
+  ]
+}
