@@ -361,28 +361,35 @@
     .brand{font-size:14px}
   }
   @media (max-width:980px) and (orientation:portrait){
-    .layout{padding:0 12px calc(96px + env(safe-area-inset-bottom)); display:flex; flex-direction:column; gap:0}
+    .layout{padding:0 0 calc(96px + env(safe-area-inset-bottom)); display:flex; flex-direction:column; gap:0}
 
     /* 위 영상+타임라인+재생 버튼은 스크롤해도 화면 위에 붙어 있고,
        아래(작성기+주석 목록)만 지나간다 → 목록을 아무리 내려도 영상이 사라지지 않는다 */
     header.top{position:relative}
     .stage{
       position:sticky; top:0; z-index:30;
-      margin:0 -12px; padding:8px 12px 6px; gap:6px;
+      margin:0; padding:8px 0 6px; gap:6px;
       background:var(--bg);
       box-shadow:0 10px 18px -14px rgba(0,0,0,.95);
     }
-    .video-shell{flex:0 0 auto; max-height:34vh; min-height:0}
+    /* 영상은 화면 폭을 좌우 끝까지 꽉 채운다 (16:9 그대로) */
+    .stage > .timerow, .stage > .tl, .stage > .controls,
+    .stage > .speeds, .stage > .hintline, .stage > #stageSlot{margin-left:12px; margin-right:12px}
+    .video-shell{
+      flex:0 0 auto; width:100%; height:auto; aspect-ratio:16 / 9;
+      max-height:none; min-height:0;
+      border-radius:0; border-left:0; border-right:0;
+    }
     .video-shell.is-empty{aspect-ratio:auto; height:34vh; min-height:0}
-    .panel{margin-top:10px; max-height:none; overflow:visible}
+    .panel{margin:10px 12px 0; max-height:none; overflow:visible}
     /* 주석이 없을 때는 복사/저장 줄을 접어 첫 화면이 화면 안에 들어오게 */
     .panel.empty-list .export{display:none}
     .panel.empty-list .list{padding-top:4px}
     .panel-body{overflow:visible}
     .list{max-height:none; overflow:visible}
     /* 작성 중에는 영상을 콤팩트하게 줄여 작성기·저장 버튼까지 한 화면에 */
+    /* 작성 중에도 영상은 좌우 꽉 찬 16:9 그대로 둔다 (390px 폭에서 219px 높이) */
     body.composing .timerow{display:none}
-    body.composing .video-shell{aspect-ratio:auto; height:20vh; width:calc(20vh * 16 / 9); max-width:100%; align-self:center}
     /* 하단 고정: 빠른 찍기 + 시점 주석 (엄지 반경) */
     .addrow{position:fixed; left:12px; right:12px; bottom:calc(12px + env(safe-area-inset-bottom)); z-index:40}
     .addrow .addbtn{height:58px; font-size:16px}
@@ -431,7 +438,22 @@
     .composer.inline .savehint{display:none}
     .composer.inline{scroll-margin-top:8px}
     body.composing .addrow{display:none}
-    body.composing .layout{padding-bottom:14px}
+
+    /* 작성 중: 영상(좌우 꽉 찬 16:9)은 위에 그대로 두고, 아래 작성기 영역만 화면 안에서 스크롤한다.
+       저장/취소 줄은 작성기 아래에 붙어 있어 어떤 화면 높이에서도 화면 밖으로 나가지 않는다. */
+    body.composing{overflow:hidden}
+    body.composing header.top{display:none}
+    body.composing .app{height:var(--vvh, 100dvh); min-height:0; overflow:hidden}
+    body.composing .layout{padding:0 0 calc(8px + env(safe-area-inset-bottom)); min-height:0; overflow:hidden}
+    body.composing .stage{position:static; flex:0 0 auto; box-shadow:none}
+    body.composing .panel{flex:1 1 auto; min-height:0; overflow-y:auto; overscroll-behavior:contain; margin:8px 12px 0}
+    body.composing .panel-head{display:none}
+    body.composing .panel-body{overflow:visible; min-height:auto}
+    body.composing .composer.inline{overflow:visible}
+    body.composing .composer.inline .comp-foot{
+      position:sticky; bottom:-1px; z-index:3; margin:0;
+      padding:6px 0 2px; background:#121821; border-top:1px solid rgba(242,98,20,.22);
+    }
   }
 
   /* ---------- 가로 원터치 액션 바(레일) ---------- */
@@ -616,6 +638,12 @@
     .fileinfo{flex:1 1 120px}
     .brand .dot{width:8px;height:8px}
   }
+  @media (max-width:380px){
+    /* 좁은 폰에서도 재생 버튼 줄이 한 줄에 들어가게 (전체화면 버튼이 따로 떨어지지 않도록) */
+    .controls{gap:4px}
+    .ctrl{height:46px; padding:0 6px; font-size:13px}
+    .ctrl.play{width:52px; flex:0 0 52px; height:46px}
+  }
 </style>
 </head>
 <body>
@@ -713,6 +741,7 @@
           <button class="btn icon mini" id="btnPrev" title="이전 주석">◀</button>
           <button class="btn icon mini" id="btnNext" title="다음 주석">▶</button>
           <button class="btn icon mini" id="btnClear" title="주석 전체 삭제">🗑</button>
+          <button class="btn icon mini" id="btnForget" title="이 기기에 저장된 마지막 영상 지우기" aria-label="저장된 영상 지우기" hidden>🧹</button>
           <button class="btn icon mini" id="panelClose" title="닫기" aria-label="닫기">✕</button>
         </div>
       </div>
@@ -849,6 +878,7 @@
   var chipsEl = $('#chips');
   var memoEl = $('#memo');
   var btnDelete = $('#btnDelete');
+  var btnForget = $('#btnForget');
 
   // 넓은 화면(데스크톱·폰 가로)에서는 오른쪽 패널에서 바로 작성
   var RAIL_MQ = window.matchMedia('(orientation: landscape) and (max-height: 600px)');
@@ -909,6 +939,14 @@
     return window.matchMedia('(min-width: 981px)').matches || railMode();
   }
 
+  // 폰 세로에서 키보드가 올라오면 보이는 높이가 줄어든다 → 작성기 영역 높이를 그에 맞춘다
+  function syncVVH(){
+    var vv = window.visualViewport;
+    var h = vv && vv.height ? vv.height : window.innerHeight;
+    if (!h) return;
+    document.documentElement.style.setProperty('--vvh', Math.round(h) + 'px');
+  }
+
   var modal = $('#modal');
   var modalText = $('#modalText');
   var toastEl = $('#toast');
@@ -924,7 +962,10 @@
     objectUrl: null,
     dirty: false,
     quickPause: false,   // 가로: 찍고 나서 멈출지
-    lastStamp: null      // 방금 찍은 주석 id (되돌리기)
+    lastStamp: null,     // 방금 찍은 주석 id (되돌리기)
+    pendingPos: 0,       // 기기에서 복원한 영상의 보던 지점
+    fromCache: false,    // IndexedDB 저장본에서 복원한 영상인지
+    warnedCache: false
   };
 
   /* ---------------- utils ---------------- */
@@ -1045,6 +1086,116 @@
     if (S.anns.length) toast('이전에 달아 둔 주석 ' + S.anns.length + '건을 불러왔습니다', null, null, 3800);
   }
 
+  /* ---------------- 마지막 영상 기억 (IndexedDB) -------------
+     영상 파일(Blob)을 이 기기에 그대로 저장해 두고, 창·탭을 닫았다 다시 열거나
+     새로고침해도 마지막 영상과 주석 목록이 그대로 열리도록 복원한다.
+     저장이 막힌 브라우저(사생활 보호 모드·용량 초과)에서도 앱은 그대로 동작한다. */
+  var IDB_NAME = 'kkanbu_annotator_db';
+  var IDB_STORE = 'lastfile';
+  var IDB_KEY = 'last';
+  var cacheState = 'unknown';   // unknown | ok | fail
+
+  function idbOpen(){
+    return new Promise(function(resolve){
+      var done = false;
+      function finish(v){ if (!done){ done = true; resolve(v); } }
+      try {
+        if (!window.indexedDB){ finish(null); return; }
+        var req = indexedDB.open(IDB_NAME, 1);
+        req.onupgradeneeded = function(){
+          try {
+            var db = req.result;
+            if (!db.objectStoreNames.contains(IDB_STORE)) db.createObjectStore(IDB_STORE);
+          } catch(e){}
+        };
+        req.onsuccess = function(){ finish(req.result); };
+        req.onerror = function(){ finish(null); };
+        req.onblocked = function(){ finish(null); };
+        setTimeout(function(){ finish(null); }, 2500);
+      } catch(e){ finish(null); }
+    });
+  }
+
+  // 저장(put/clear) — 성공하면 true, 막혔거나 실패하면 false
+  function idbWrite(fn){
+    return idbOpen().then(function(db){
+      if (!db) return false;
+      return new Promise(function(resolve){
+        try {
+          var tx = db.transaction(IDB_STORE, 'readwrite');
+          fn(tx.objectStore(IDB_STORE));
+          tx.oncomplete = function(){ resolve(true); };
+          tx.onerror = function(){ resolve(false); };
+          tx.onabort = function(){ resolve(false); };
+        } catch(e){ resolve(false); }
+      });
+    }).catch(function(){ return false; });
+  }
+
+  function idbRead(){
+    return idbOpen().then(function(db){
+      if (!db) return null;
+      return new Promise(function(resolve){
+        try {
+          var tx = db.transaction(IDB_STORE, 'readonly');
+          var rq = tx.objectStore(IDB_STORE).get(IDB_KEY);
+          rq.onsuccess = function(){ resolve(rq.result || null); };
+          rq.onerror = function(){ resolve(null); };
+        } catch(e){ resolve(null); }
+      });
+    }).catch(function(){ return null; });
+  }
+
+  function cacheVideo(pos){
+    if (!S.file) return;
+    var file = S.file;
+    var rec = {
+      v: 1,
+      name: file.name || 'video.mp4',
+      type: file.type || 'video/mp4',
+      lastModified: file.lastModified || Date.now(),
+      size: file.size || 0,
+      blob: file,
+      pos: Math.max(0, pos || 0),
+      savedAt: Date.now()
+    };
+    idbWrite(function(st){ st.put(rec, IDB_KEY); }).then(function(ok){
+      cacheState = ok ? 'ok' : 'fail';
+      if (btnForget) btnForget.hidden = !ok;
+      if (!ok && !S.warnedCache){
+        S.warnedCache = true;
+        toast('이 영상은 기기에 저장하지 못했습니다(용량·사생활 보호 모드). 창을 닫으면 영상을 다시 열어야 합니다.', null, null, 6000);
+      }
+    });
+  }
+
+  var posSaveTimer = null;
+  function cachePosSoon(){
+    if (!S.file || cacheState === 'fail') return;
+    clearTimeout(posSaveTimer);
+    posSaveTimer = setTimeout(function(){ cacheVideo(video.currentTime || 0); }, 1200);
+  }
+
+  function restoreCachedVideo(){
+    if (!window.indexedDB) return;
+    idbRead().then(function(rec){
+      if (!rec || !rec.blob || S.file) return;
+      var f = null;
+      try {
+        f = new File([rec.blob], rec.name || 'video.mp4', {
+          type: rec.type || rec.blob.type || 'video/mp4',
+          lastModified: rec.lastModified || Date.now()
+        });
+      } catch(e){
+        try { rec.blob.name = rec.name; rec.blob.lastModified = rec.lastModified; f = rec.blob; } catch(e2){ return; }
+      }
+      if (!f) return;
+      if (btnForget) btnForget.hidden = false;
+      cacheState = 'ok';
+      openFile(f, { restPos: rec.pos || 0, fromCache: true });
+    });
+  }
+
   /* ---------------- video ---------------- */
   var ACCEPT_EXT = /\.(mp4|m4v|mov|webm|ogv|ogg|mkv|avi|wmv|flv|3gp)$/i;
 
@@ -1054,7 +1205,8 @@
     return ACCEPT_EXT.test(f.name || '');
   }
 
-  function openFile(f){
+  function openFile(f, opts){
+    opts = opts || {};
     if (!looksLikeVideo(f)){ toast('영상 파일이 아닙니다. mp4·mov·webm 파일을 선택해 주세요.'); return; }
     // 다른 영상을 여는 중이면 작성 중인 주석은 접는다
     if (S.editing){
@@ -1064,6 +1216,8 @@
     if (S.objectUrl) { try { URL.revokeObjectURL(S.objectUrl); } catch(e){} }
     S.objectUrl = URL.createObjectURL(f);
     S.file = f;
+    S.fromCache = !!opts.fromCache;
+    S.pendingPos = opts.restPos || 0;
     S.duration = 0;
     S.anns = [];
     S.key = PREFIX + encodeURIComponent(f.name);
@@ -1083,6 +1237,8 @@
     setRateUI(1);
     video.addEventListener('loadedmetadata', onMeta, { once: true });
     video.addEventListener('error', onVideoError, { once: true });
+    // 다음에 창을 닫았다 열어도 이 영상이 그대로 뜨도록 기기에 저장 (복원 중이면 이미 저장돼 있음)
+    if (!opts.fromCache) cacheVideo(0);
   }
 
   function onVideoError(){
@@ -1090,6 +1246,11 @@
     emptyState.hidden = false;
     dropZone.classList.add('is-empty');
     dropZone.classList.remove('has-video');
+    // 기기에 저장해 둔 영상이 재생되지 않으면 계속 다시 열지 않도록 저장본을 지움
+    if (S.fromCache){
+      S.fromCache = false;
+      idbWrite(function(st){ st.clear(); }).then(function(){ if (btnForget) btnForget.hidden = true; });
+    }
   }
 
   function onMeta(){
@@ -1113,6 +1274,11 @@
     elFileDur.hidden = false;
     elFileDur.textContent = fmt(S.duration);
     elDur.textContent = fmt(S.duration);
+    // 기기에서 복원한 영상이면 보던 지점으로 이동
+    if (S.pendingPos > 0 && S.duration){
+      try { video.currentTime = clamp(S.pendingPos, 0, Math.max(0, S.duration - 0.05)); } catch(e){}
+    }
+    S.pendingPos = 0;
     updateTimeUI();
     if (S.key) restore();
     updateEnabled();
@@ -1850,8 +2016,9 @@
     if (f) openFile(f);
   });
 
-  video.addEventListener('play', function(){ setPlayUI(true); loop(); });  video.addEventListener('pause', function(){ setPlayUI(false); updateTimeUI(); });
+  video.addEventListener('play', function(){ setPlayUI(true); loop(); });  video.addEventListener('pause', function(){ setPlayUI(false); updateTimeUI(); cachePosSoon(); });
   video.addEventListener('timeupdate', updateTimeUI);
+  video.addEventListener('seeked', function(){ cachePosSoon(); });
   video.addEventListener('durationchange', function(){
     if (isFinite(video.duration) && video.duration > 0){
       S.duration = video.duration;
@@ -1977,6 +2144,20 @@
     toast('모두 지웠습니다', '되돌리기', function(){
       S.anns = backup; sortAnns(); render(); persist();
     }, 6000);
+  });
+
+  // 기기에 저장해 둔 마지막 영상 지우기 (지금 보는 화면·주석은 그대로)
+  btnForget.addEventListener('click', function(){
+    if (!confirm('이 기기에 저장해 둔 마지막 영상을 지울까요?\n지금 열려 있는 영상과 주석은 그대로 남고, 다음에 창을 열면 자동으로 뜨지 않습니다.')) return;
+    idbWrite(function(st){ st.clear(); }).then(function(ok){
+      if (ok){
+        cacheState = 'fail';
+        btnForget.hidden = true;
+        toast('기기에 저장한 영상을 지웠습니다', null, null, 2600);
+      } else {
+        toast('지우지 못했습니다. 잠시 뒤 다시 시도해 주세요.', null, null, 3000);
+      }
+    });
   });
 
   $('#btnCopy').addEventListener('click', function(){
@@ -2124,6 +2305,11 @@
 
   // page unload guard with unsaved notes (localStorage covers refresh, so no blocking dialog)
   window.addEventListener('beforeunload', function(){ if (S.file) persist(); });
+  // 창·탭을 닫거나 백그라운드로 보낼 때 보던 지점까지 기기에 남긴다
+  window.addEventListener('pagehide', function(){ if (S.file && cacheState !== 'fail') cacheVideo(video.currentTime || 0); });
+  document.addEventListener('visibilitychange', function(){
+    if (document.visibilityState === 'hidden' && S.file && cacheState !== 'fail') cacheVideo(video.currentTime || 0);
+  });
 
   /* ---------------- init ---------------- */
   buildChips();
@@ -2137,6 +2323,17 @@
   render();
   setPlayUI(false);
   updateEnabled();
+
+  // 키보드가 올라와도 작성기의 저장·취소가 화면 안에 보이도록 실제 보이는 높이를 따라간다
+  syncVVH();
+  if (window.visualViewport){
+    window.visualViewport.addEventListener('resize', syncVVH);
+    window.visualViewport.addEventListener('scroll', function(){ if (document.body.classList.contains('composing')) syncVVH(); });
+  }
+  window.addEventListener('resize', syncVVH);
+
+  // 창을 닫았다 다시 열어도 마지막 영상이 그대로 뜨도록 기기에 저장해 둔 영상을 복원
+  restoreCachedVideo();
 })();
 </script>
 </body>
