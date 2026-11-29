@@ -1048,7 +1048,7 @@
     lastStamp: null,     // 방금 찍은 주석 id (되돌리기)
     pendingPos: 0,       // 기기에서 복원한 영상의 보던 지점
     fromCache: false,    // IndexedDB 저장본에서 복원한 영상인지
-    warnedCache: false
+    switching: false     // 다른 영상으로 갈아 끼우는 중인지
   };
 
   /* ---------------- utils ---------------- */
@@ -1234,9 +1234,19 @@
     }).catch(function(){ return null; });
   }
 
+  var CACHE_MAX_BYTES = 45 * 1024 * 1024;   // 이보다 큰 영상은 기기 저장을 건너뛴다
+
   function cacheVideo(pos){
     if (!S.file) return;
     var file = S.file;
+    // 너무 큰 영상은 기기에 저장하지 않는다 — 재생·주석 작업은 그대로 이어지고, 알림도 띄우지 않는다
+    if ((file.size || 0) > CACHE_MAX_BYTES){
+      cacheState = 'fail';
+      if (btnForget) btnForget.hidden = true;
+      // 남아 있던 이전 영상 저장본은 비워 둔다 (다음에 열었을 때 엉뚱한 영상이 뜨지 않도록)
+      idbWrite(function(st){ st.clear(); });
+      return;
+    }
     var rec = {
       v: 1,
       name: file.name || 'video.mp4',
@@ -1247,19 +1257,17 @@
       pos: Math.max(0, pos || 0),
       savedAt: Date.now()
     };
-    idbWrite(function(st){ st.put(rec, IDB_KEY); }).then(function(ok){
+    // 이전 저장본을 먼저 비우고 새로 저장해 용량이 쌓이지 않게 한다
+    // 저장이 막혀도(용량·사생활 보호 모드) 조용히 넘어간다 — 화면을 가리는 경고는 띄우지 않는다
+    idbWrite(function(st){ st.clear(); st.put(rec, IDB_KEY); }).then(function(ok){
       cacheState = ok ? 'ok' : 'fail';
       if (btnForget) btnForget.hidden = !ok;
-      if (!ok && !S.warnedCache){
-        S.warnedCache = true;
-        toast('이 영상은 기기에 저장하지 못했습니다(용량·사생활 보호 모드). 창을 닫으면 영상을 다시 열어야 합니다.', null, null, 6000);
-      }
     });
   }
 
   var posSaveTimer = null;
   function cachePosSoon(){
-    if (!S.file || cacheState === 'fail') return;
+    if (!S.file || S.switching || cacheState === 'fail') return;
     clearTimeout(posSaveTimer);
     posSaveTimer = setTimeout(function(){ cacheVideo(video.currentTime || 0); }, 1200);
   }
@@ -1301,6 +1309,10 @@
       S.editing = null;
       resetComposerUI();
     }
+    // 이전 영상의 이벤트·미디어를 먼저 완전히 비운다 (연속 전환 시 이전 상태·오류가 남지 않도록)
+    S.switching = true;
+    detachVideo();
+    hideToast();   // 이전 영상의 오류·안내가 새 영상 위에 남지 않게
     if (S.objectUrl) { try { URL.revokeObjectURL(S.objectUrl); } catch(e){} }
     S.objectUrl = URL.createObjectURL(f);
     S.file = f;
@@ -1314,6 +1326,7 @@
     elFileDur.hidden = true;
     elFileDur.textContent = '--:--.-';
     document.title = f.name + ' · 타임코드 주석기';
+    resetTimerUI();
     saveState('대기');
     render();
     emptyState.hidden = true;
@@ -1325,12 +1338,40 @@
     setRateUI(1);
     video.addEventListener('loadedmetadata', onMeta, { once: true });
     video.addEventListener('error', onVideoError, { once: true });
+    S.switching = false;
     // 다음에 창을 닫았다 열어도 이 영상이 그대로 뜨도록 기기에 저장 (복원 중이면 이미 저장돼 있음)
     if (!opts.fromCache) cacheVideo(0);
   }
 
+  // 이전 영상의 이벤트·미디어 상태를 완전히 비운다 (연속으로 다른 영상을 열 때 이전 상태·오류가 남지 않도록)
+  function detachVideo(){
+    try { video.removeEventListener('loadedmetadata', onMeta); } catch(e){}
+    try { video.removeEventListener('durationchange', onDurProbe); } catch(e){}
+    try { video.removeEventListener('error', onVideoError); } catch(e){}
+    try { video.pause(); } catch(e){}
+    try { video.removeAttribute('src'); } catch(e){}
+    try { video.load(); } catch(e){}
+  }
+
+  // 재생바·시간 표시를 초기 상태로
+  function resetTimerUI(){
+    S.dragging = false;
+    elCur.textContent = '00:00.0';
+    elDur.textContent = '--:--.-';
+    if (stampTc) stampTc.textContent = '00:00.0';
+    try { seek.value = '0'; } catch(e){}
+    tlPlayed.style.width = '0%';
+    tlBuf.style.width = '0%';
+  }
+
   function onVideoError(){
     toast('이 영상은 브라우저가 재생할 수 없습니다. H.264 MP4나 WebM으로 변환해 주세요.', null, null, 6000);
+    // 이전 영상의 길이·재생 위치가 남지 않게 정리
+    S.duration = 0;
+    S.pendingPos = 0;
+    elFileDur.hidden = true;
+    elFileDur.textContent = '--:--.-';
+    resetTimerUI();
     emptyState.hidden = false;
     dropZone.classList.add('is-empty');
     dropZone.classList.remove('has-video');
@@ -1346,16 +1387,19 @@
     if (!S.duration){
       // 일부 mp4는 metadata 시점에 길이가 없음 → 한번 크게 seek해 강제 산출
       try { video.currentTime = 1e101; } catch(e){}
-      video.addEventListener('durationchange', function(){
-        if (isFinite(video.duration) && video.duration > 0 && !S.duration){
-          S.duration = video.duration;
-          video.currentTime = 0;
-          afterMeta();
-        }
-      }, { once: true });
+      video.addEventListener('durationchange', onDurProbe, { once: true });
       return;
     }
     afterMeta();
+  }
+
+  function onDurProbe(){
+    if (!S.file) return;
+    if (isFinite(video.duration) && video.duration > 0 && !S.duration){
+      S.duration = video.duration;
+      video.currentTime = 0;
+      afterMeta();
+    }
   }
 
   function afterMeta(){
