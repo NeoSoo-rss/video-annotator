@@ -1048,7 +1048,9 @@
     lastStamp: null,     // 방금 찍은 주석 id (되돌리기)
     pendingPos: 0,       // 기기에서 복원한 영상의 보던 지점
     fromCache: false,    // IndexedDB 저장본에서 복원한 영상인지
-    switching: false     // 다른 영상으로 갈아 끼우는 중인지
+    switching: false,    // 다른 영상으로 갈아 끼우는 중인지
+    loadSeq: 0,          // 영상 로드 세대 번호 (늦게 도착한 이전 영상 이벤트 차단용)
+    listeners: null      // 현재 영상에 붙인 active 리스너 [이벤트, 함수] 목록
   };
 
   /* ---------------- utils ---------------- */
@@ -1299,11 +1301,15 @@
       S.editing = null;
       resetComposerUI();
     }
-    // 이전 영상의 이벤트·미디어를 먼저 완전히 비운다 (연속 전환 시 이전 상태·오류가 남지 않도록)
+    // 이전 영상의 이벤트를 먼저 뗀다 (연속 전환 시 이전 영상의 오류가 새 영상에 전달되지 않도록)
     S.switching = true;
     detachVideo();
     hideToast();   // 이전 영상의 오류·안내가 새 영상 위에 남지 않게
-    if (S.objectUrl) { try { URL.revokeObjectURL(S.objectUrl); } catch(e){} }
+    // 이전 objectURL은 곧바로 회수하지 않는다. Android Chrome은 아직 물고 있는 URL을 바로
+    // revoke하면 다음 소스 로드에서 aborted(MEDIA_ERR_ABORTED) error를 늦게 던져
+    // "재생할 수 없습니다"로 오탐한다. 3초 뒤에 회수한다.
+    var prevUrl = S.objectUrl;
+    if (prevUrl) setTimeout(function(){ try { URL.revokeObjectURL(prevUrl); } catch(e){} }, 3000);
     S.objectUrl = URL.createObjectURL(f);
     S.file = f;
     S.fromCache = !!opts.fromCache;
@@ -1326,21 +1332,37 @@
     try { video.load(); } catch(e){}
     video.playbackRate = 1;
     setRateUI(1);
-    video.addEventListener('loadedmetadata', onMeta, { once: true });
-    video.addEventListener('error', onVideoError, { once: true });
+    // 로드 세대 번호: 이번에 연 영상의 리스너만 반응하게 막는다.
+    // (이전 영상에서 늦게 도착한 error/metadata 이벤트 무시)
+    var mySeq = S.loadSeq = (S.loadSeq || 0) + 1;
+    var onMetaL = function(){ if (mySeq !== S.loadSeq) return; onMeta(); };
+    var onErrL  = function(){ if (mySeq !== S.loadSeq) return; onVideoError(); };
+    // 익명으로 붙이지 않고 참조를 보관해 detachVideo에서 확실히 떼어낼 수 있게 한다
+    S.listeners = [['loadedmetadata', onMetaL], ['error', onErrL]];
+    video.addEventListener('loadedmetadata', onMetaL, { once: true });
+    video.addEventListener('error', onErrL);
     S.switching = false;
     // 다음에 창을 닫았다 열어도 이 영상이 그대로 뜨도록 기기에 저장 (복원 중이면 이미 저장돼 있음)
     if (!opts.fromCache) cacheVideo(0);
   }
 
-  // 이전 영상의 이벤트·미디어 상태를 완전히 비운다 (연속으로 다른 영상을 열 때 이전 상태·오류가 남지 않도록)
+  // 이전 영상의 이벤트를 완전히 비운다 (연속으로 다른 영상을 열 때 이전 상태·오류가 남지 않도록)
   function detachVideo(){
+    // 이번·이전 열기의 리스너를 참조로 정확히 뗀다
+    if (S.listeners){
+      for (var i=0;i<S.listeners.length;i++){
+        try { video.removeEventListener(S.listeners[i][0], S.listeners[i][1]); } catch(e){}
+      }
+      S.listeners = null;
+    }
     try { video.removeEventListener('loadedmetadata', onMeta); } catch(e){}
     try { video.removeEventListener('durationchange', onDurProbe); } catch(e){}
     try { video.removeEventListener('error', onVideoError); } catch(e){}
     try { video.pause(); } catch(e){}
-    try { video.removeAttribute('src'); } catch(e){}
-    try { video.load(); } catch(e){}
+    // 여기서 removeAttribute('src') / load() 로 미디어를 비우지 않는다.
+    // Android Chrome은 그 호출 직후 aborted error를 비동기로 큐잉해, 바로 이어 붙이는
+    // 새 영상의 error 리스너를 때려 "재생할 수 없습니다" 오탐을 만든다.
+    // 새 소스는 openFile에서 video.src = ...; video.load(); 로 그대로 덮어쓴다.
   }
 
   // 재생바·시간 표시를 초기 상태로
@@ -1355,7 +1377,14 @@
   }
 
   function onVideoError(){
-    toast('이 영상은 브라우저가 재생할 수 없습니다. H.264 MP4나 WebM으로 변환해 주세요.', null, null, 6000);
+    // 소스가 없거나 이미 지나간 로드의 중단(MEDIA_ERR_ABORTED=1)은 오류가 아니다.
+    // error 객체가 비어 있으면 새 소스로 넘어가며 초기화된 것이므로 역시 무시한다.
+    var err = video.error;
+    if (!video.getAttribute('src')) return;
+    if (!err) return;
+    if (err.code === 1) return;
+    var errCode = err && err.code ? err.code : 'unknown';
+    toast('이 영상은 브라우저가 재생할 수 없습니다. H.264 MP4나 WebM으로 변환해 주세요. (오류 코드: ' + errCode + ')', null, null, 6000);
     // 이전 영상의 길이·재생 위치가 남지 않게 정리
     S.duration = 0;
     S.pendingPos = 0;
