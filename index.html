@@ -1052,7 +1052,8 @@
     loadSeq: 0,          // 영상 로드 세대 번호 (늦게 도착한 이전 영상 이벤트 차단용)
     listeners: null,     // 현재 영상에 붙인 active 리스너 [이벤트, 함수] 목록
     cachedInitial: false,// 이번 영상의 최초 기기 저장을 이미 시작했는지
-    retryCount: 0        // 오류 자동 재시도 횟수 (Android 디코더 1회성 오류 대응)
+    retryCount: 0,       // 오류 자동 재시도 횟수 (Android 디코더 1회성 오류 대응)
+    reconnectCount: 0    // 재생 실패 시 자동 소스 재연결 횟수 (영상마다 한 번)
   };
 
   /* ---------------- utils ---------------- */
@@ -1317,6 +1318,7 @@
     S.fromCache = !!opts.fromCache;
     S.cachedInitial = false;   // 이번 영상의 기기 저장은 afterMeta에서 한 번만
     S.retryCount = 0;          // 오류 자동 재시도 횟수 (한 번만)
+    S.reconnectCount = 0;      // 재생 실패 자동 소스 재연결 횟수 (영상마다 한 번)
     S.pendingPos = opts.restPos || 0;
     S.duration = 0;
     S.anns = [];
@@ -1480,11 +1482,95 @@
   function togglePlay(){
     if (!S.file) return;
     if (video.paused || video.ended){
-      var p = video.play();
-      if (p && p.catch) p.catch(function(){ toast('재생할 수 없습니다.'); });
+      // 끝난 영상만 처음으로 되돌린다. 그 밖에는 seek 없이 바로 재생한다
+      // (재생 직전의 불필요한 seek는 Android 크롬에서 play()를 AbortError로 끊는다)
+      if (video.ended){
+        try { video.currentTime = 0; } catch(e){}
+      }
+      playWithRecovery();
     } else {
       video.pause();
     }
+  }
+
+  function errName(e){
+    return (e && e.name) ? e.name : '오류';
+  }
+
+  // 재생 요청 + 자동 복구
+  //  1) AbortError(직전 일시정지·seek에 겹친 요청) → 150ms 뒤 한 번만 다시 시도
+  //  2) 그 밖의 오류, 또는 재시도도 실패 → 소스를 1회 새로 연결
+  //  3) 그마저 실패하면 원인(오류 이름)을 그대로 보여 준다
+  function playWithRecovery(){
+    var p = null;
+    try { p = video.play(); } catch(e){ recoverPlayback(e, false); return; }
+    if (p && p.catch) p.catch(function(err){ recoverPlayback(err, false); });
+  }
+
+  function recoverPlayback(err, retried){
+    if (!S.file) return;
+    if ((err && err.name === 'AbortError') && !retried){
+      setTimeout(function(){
+        if (!S.file) return;
+        var p2 = null;
+        try { p2 = video.play(); } catch(e2){ reconnectSource(e2); return; }
+        if (p2 && p2.catch) p2.catch(function(e2){ reconnectSource(e2); });
+      }, 150);
+      return;
+    }
+    reconnectSource(err);
+  }
+
+  // 기기 저장본(있으면) 또는 현재 파일로 소스를 1회 새로 연결하고, 보던 지점에서 다시 재생
+  function reconnectSource(err){
+    var curT = video.currentTime || 0;
+    var failName = errName(err);
+    if (!S.file || (S.reconnectCount || 0) >= 1){
+      toast('재생할 수 없습니다. (' + failName + ')');
+      return;
+    }
+    S.reconnectCount = (S.reconnectCount || 0) + 1;
+    idbRead().then(function(rec){
+      if (!S.file) return;
+      var blob = (rec && rec.blob) ? rec.blob : S.file;
+      var newUrl = null;
+      try { newUrl = URL.createObjectURL(blob); } catch(e){ newUrl = null; }
+      if (!newUrl){ toast('재생할 수 없습니다. (' + failName + ')'); return; }
+      // 이전 URL은 곧바로 회수하지 않는다 (Android가 늦게 aborted error를 던진다)
+      var prevUrl = S.objectUrl;
+      S.objectUrl = newUrl;
+      if (prevUrl && prevUrl !== newUrl) setTimeout(function(){ try { URL.revokeObjectURL(prevUrl); } catch(e){} }, 3000);
+      // 새 로드 세대: 이전 로드의 늦은 error/metadata는 무시된다
+      var mySeq = S.loadSeq = (S.loadSeq || 0) + 1;
+      var failed = false;
+      var guard = null;
+      var fail = function(name){
+        if (failed) return;
+        failed = true;
+        clearTimeout(guard);
+        toast('재생할 수 없습니다. (' + name + ')');
+      };
+      var onMetaR = function(){
+        if (mySeq !== S.loadSeq || failed) return;
+        clearTimeout(guard);
+        var d = S.duration || video.duration || curT;
+        try { video.currentTime = clamp(curT, 0, Math.max(0, d - 0.05)); } catch(e){}
+        var p = null;
+        try { p = video.play(); } catch(e){ fail(errName(e)); return; }
+        if (p && p.catch) p.catch(function(e2){ fail(errName(e2)); });
+      };
+      var onErrR = function(){
+        if (mySeq !== S.loadSeq || failed) return;
+        var code = (video.error && video.error.code) ? video.error.code : '?';
+        fail('오류 코드 ' + code);
+      };
+      guard = setTimeout(function(){ if (!failed) fail('복구 응답 없음'); }, 6000);
+      S.listeners = [['loadedmetadata', onMetaR], ['error', onErrR]];
+      video.addEventListener('loadedmetadata', onMetaR, { once: true });
+      video.addEventListener('error', onErrR, { once: true });
+      video.src = newUrl;
+      try { video.load(); } catch(e){ fail(failName); }
+    });
   }
 
   function setPlayUI(playing){
@@ -1997,13 +2083,14 @@
   function regrab(){
     if (!S.editing) return;
     var t = S.editing.t;
-    try { video.currentTime = t; } catch(e){}
     var onSeeked = function(){ setTimeout(function(){
       if (!S.editing) return;
       var th = grabFrame();
       if (th){ S.editing.thumb = th; thumbImg.src = th; thumbImg.style.display = 'block'; }
     }, 70); };
-    if (Math.abs((video.currentTime || 0) - t) < 0.001) { onSeeked(); return; }
+    // 이미 그 지점(±0.05초)에 있으면 불필요한 seek 없이 프레임만 다시 뜬다
+    if (Math.abs((video.currentTime || 0) - t) < 0.05) { onSeeked(); return; }
+    try { video.currentTime = t; } catch(e){}
     video.addEventListener('seeked', onSeeked, { once: true });
   }
 
@@ -2031,7 +2118,11 @@
       S.anns.push({ id: savedId, t: t, tag: tag, memo: memo, thumb: S.editing.thumb || null });
     }
     sortAnns();
-    video.currentTime = clamp(t, 0, S.duration || t);
+    // 이미 그 지점(±0.05초)에 있으면 seek하지 않는다 — 재생 직전의 불필요한 seek는
+    // Android 디코더를 멈춰 play()가 "재생할 수 없습니다"로 실패하는 원인이 된다
+    if (Math.abs((video.currentTime || 0) - t) >= 0.05){
+      video.currentTime = clamp(t, 0, S.duration || t);
+    }
     var resume = S.wasPlaying;
     S.editing = null;
     resetComposerUI();
@@ -2050,8 +2141,7 @@
       setTimeout(function(){ row.classList.remove('flash'); }, 1600);
     }
     if (resume){
-      var p = video.play();
-      if (p && p.catch) p.catch(function(){});
+      playWithRecovery();
       toast('저장 · 이어서 재생합니다', null, null, 1600);
     } else {
       toast('저장했습니다 · [📋 전체 복사]로 한 번에 넘길 수 있어요', null, null, 2200);
