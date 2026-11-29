@@ -1565,7 +1565,8 @@
         fail('오류 코드 ' + code);
       };
       guard = setTimeout(function(){ if (!failed) fail('복구 응답 없음'); }, 6000);
-      S.listeners = [['loadedmetadata', onMetaR], ['error', onErrR]];
+      // detachVideo가 다음 영상 전환 때 함께 떼도록 기존 목록에 덧붙인다
+      S.listeners = (S.listeners || []).concat([['loadedmetadata', onMetaR], ['error', onErrR]]);
       video.addEventListener('loadedmetadata', onMetaR, { once: true });
       video.addEventListener('error', onErrR, { once: true });
       video.src = newUrl;
