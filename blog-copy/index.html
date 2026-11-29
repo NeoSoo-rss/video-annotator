@@ -1,0 +1,1114 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>블로그·SNS 복붙기</title>
+<meta name="description" content="원고 .md 파일 하나로 네이버 블로그 제목·본문·태그, 인스타 캡션, 스레드를 한 번에 복사하는 폰 전용 도구. 모든 처리는 기기 안에서만 이루어집니다.">
+<meta name="theme-color" content="#0b8f52">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="복붙기">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-192.png">
+<style>
+:root{
+  --bg:#f3f5f7; --card:#ffffff; --ink:#14181d; --ink2:#5b6674; --line:#e3e7ec;
+  --accent:#0b8f52; --accent-ink:#ffffff; --accent-soft:#e8f7ef;
+  --warn:#c2410c; --warn-soft:#fff3e8; --ok:#0b8f52;
+  --radius:16px;
+}
+*{box-sizing:border-box; -webkit-tap-highlight-color:transparent;}
+[hidden]{display:none !important;}
+html,body{margin:0;padding:0;}
+body{
+  background:var(--bg); color:var(--ink);
+  font-family:-apple-system,BlinkMacSystemFont,"Apple SD Gothic Neo","Noto Sans KR","Malgun Gothic","Segoe UI",Roboto,sans-serif;
+  font-size:16px; line-height:1.55;
+  padding-bottom:calc(28px + env(safe-area-inset-bottom));
+  word-break:keep-all; overflow-wrap:anywhere;
+}
+header{
+  position:sticky; top:0; z-index:20;
+  padding:calc(10px + env(safe-area-inset-top)) 16px 9px;
+  background:linear-gradient(180deg,#0b8f52 0%,#077a45 100%);
+  color:#fff; box-shadow:0 2px 10px rgba(0,0,0,.12);
+}
+header h1{margin:0; font-size:17.5px; font-weight:800; letter-spacing:-.3px;}
+header .sub{margin:2px 0 0; font-size:11.5px; opacity:.9;}
+main{padding:14px 12px 0; max-width:720px; margin:0 auto;}
+.card{
+  background:var(--card); border:1px solid var(--line); border-radius:var(--radius);
+  padding:14px; margin:0 0 12px; box-shadow:0 1px 2px rgba(16,24,40,.04);
+  scroll-margin-top:104px;
+}
+.card h2{
+  margin:0 0 10px; font-size:16px; font-weight:800; letter-spacing:-.2px;
+  display:flex; align-items:baseline; gap:8px; flex-wrap:wrap;
+}
+.card h2 .meta{font-size:12px; font-weight:600; color:var(--ink2);}
+.btn{
+  display:inline-flex; align-items:center; justify-content:center; gap:6px;
+  width:100%; min-height:54px; padding:12px 14px; margin:0;
+  border:1px solid var(--line); border-radius:12px; background:#fff; color:var(--ink);
+  font-size:16px; font-weight:700; font-family:inherit; cursor:pointer;
+  transition:transform .06s ease, background .15s ease;
+}
+.btn:active{transform:scale(.985);}
+.btn.primary{background:var(--accent); border-color:var(--accent); color:var(--accent-ink);}
+.btn.primary:active{background:#0a7d48;}
+.btn.ghost{background:#f7f9fb;}
+.btn.small{min-height:44px; font-size:14px; font-weight:600; width:auto; padding:9px 14px;}
+.btn.tiny{min-height:38px; font-size:13px; font-weight:600; width:auto; padding:7px 12px; color:var(--ink2); background:#f7f9fb;}
+.btn.done{background:var(--accent-soft); border-color:#bfe6d1; color:#0a7d48;}
+.btnrow{display:flex; gap:8px; flex-wrap:wrap; margin-top:8px;}
+.btnrow .btn{width:auto; flex:1 1 0; min-width:130px;}
+#loaderCard .btn + .btn{margin-top:8px;}
+#loaderCard.compact{padding:10px; display:flex; flex-wrap:wrap; gap:8px;}
+#loaderCard.compact > .btn{flex:1 1 0; min-width:130px; min-height:46px; font-size:14.5px; margin:0 !important;}
+#loaderCard.compact > .hint, #loaderCard.compact > .btnrow{display:none;}
+#loaderCard.compact #pasteWrap{flex:1 1 100%; margin-top:2px;}
+#pasteWrap{margin-top:10px;}
+#pasteArea{
+  width:100%; min-height:170px; padding:12px; border:1px solid var(--line); border-radius:12px;
+  font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace; font-size:13px; line-height:1.5;
+  resize:vertical; background:#fbfcfd; color:var(--ink);
+}
+.hint{margin:8px 0 0; font-size:12.5px; color:var(--ink2); line-height:1.5;}
+.statusbar{
+  display:flex; align-items:center; gap:8px; flex-wrap:wrap;
+  background:var(--accent-soft); border:1px solid #c8ead9; border-radius:12px;
+  padding:9px 12px; margin:0 0 12px; font-size:12.5px; color:#0a6b41;
+}
+.statusbar .fname{font-weight:700; max-width:100%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;}
+.statusbar button{margin-left:auto; border:0; background:transparent; color:#0a6b41; font-size:12.5px; font-weight:700; text-decoration:underline; padding:4px; font-family:inherit;}
+.empty{
+  background:var(--card); border:1px dashed #cfd8e2; border-radius:var(--radius);
+  padding:26px 18px; text-align:center; color:var(--ink2); font-size:14px;
+}
+.empty strong{display:block; font-size:15px; color:var(--ink); margin-bottom:8px;}
+.empty .lock{margin-top:14px; font-size:12.5px; color:#0a6b41; background:var(--accent-soft); border-radius:10px; padding:9px 12px;}
+
+.titleItem{border:1px solid var(--line); border-radius:12px; padding:11px 12px; margin:0 0 8px; background:#fcfdfe;}
+.titleItem .rowTop{display:flex; align-items:center; gap:7px; margin-bottom:5px; flex-wrap:wrap;}
+.badge{background:#eef2f7; color:#3b4757; font-size:11.5px; font-weight:800; border-radius:6px; padding:2px 7px;}
+.badge.star{background:#fff4d6; color:#8a5b00;}
+.type{font-size:12px; color:var(--ink2);}
+.cnt{margin-left:auto; font-size:11.5px; color:#8792a2;}
+.titleText{
+  margin:0 0 9px; font-size:15.5px; font-weight:700; line-height:1.45; color:#111;
+  user-select:text; -webkit-user-select:text;
+}
+.titleItem .btn{min-height:46px; font-size:14.5px;}
+
+.previewLabel{margin:14px 0 6px; font-size:12.5px; font-weight:700; color:var(--ink2);}
+.previewLabel span{font-weight:500; color:#93a0b0;}
+.preview{
+  border:1px solid var(--line); border-radius:12px; background:#fff;
+  padding:12px 12px 6px; max-height:340px; overflow:auto;
+  font-size:15.5px; line-height:1.7; margin:0 0 10px;
+  -webkit-overflow-scrolling:touch;
+}
+.preview .scrollnote{font-size:11.5px; color:#8792a2; text-align:right; margin:-6px 0 8px;}
+pre.raw{
+  margin:0 0 10px; padding:11px 12px; border-radius:12px; background:#f7f9fb;
+  border:1px solid var(--line); font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+  font-size:13px; line-height:1.55; white-space:pre-wrap; word-break:break-word;
+  max-height:260px; overflow:auto; user-select:text; -webkit-user-select:text;
+}
+.pill{display:inline-block; font-size:11.5px; font-weight:700; border-radius:999px; padding:2px 9px;}
+.pill.ok{background:var(--accent-soft); color:#0a6b41;}
+.pill.over{background:#fde8e8; color:#b42318;}
+.pill.warn{background:var(--warn-soft); color:var(--warn);}
+.missing{
+  font-size:13px; color:var(--warn); background:var(--warn-soft);
+  border-radius:10px; padding:9px 11px; line-height:1.5;
+}
+details.help{background:var(--card); border:1px solid var(--line); border-radius:var(--radius); padding:12px 14px; margin-bottom:14px;}
+details.help summary{font-size:14px; font-weight:700; cursor:pointer; color:#334;}
+details.help ol{margin:10px 0 0; padding-left:20px; font-size:13px; color:#4a5563; line-height:1.7;}
+details.help li{margin-bottom:5px;}
+footer{text-align:center; font-size:11.5px; color:#8b95a3; padding:6px 16px 20px; line-height:1.6;}
+.toast{
+  position:fixed; left:50%; bottom:calc(24px + env(safe-area-inset-bottom)); transform:translate(-50%,20px);
+  background:#0b8f52; color:#fff; font-size:14px; font-weight:700;
+  padding:12px 20px; border-radius:999px; box-shadow:0 6px 20px rgba(11,143,82,.35);
+  opacity:0; pointer-events:none; transition:opacity .18s ease, transform .18s ease; z-index:60;
+  max-width:88vw; text-align:center;
+}
+.toast.show{opacity:1; transform:translate(-50%,0);}
+.toast.err{background:#b42318; box-shadow:0 6px 20px rgba(180,35,24,.35);}
+.sheet{position:fixed; inset:0; background:rgba(12,18,24,.5); z-index:70; display:none; align-items:flex-end;}
+.sheet.show{display:flex;}
+.sheet .box{background:#fff; width:100%; border-radius:18px 18px 0 0; padding:16px 14px calc(18px + env(safe-area-inset-bottom)); max-height:88vh; display:flex; flex-direction:column;}
+.sheet h3{margin:0 0 4px; font-size:16px;}
+.sheet p{margin:0 0 10px; font-size:12.5px; color:var(--ink2);}
+.sheet textarea{width:100%; flex:1 1 auto; min-height:220px; border:1px solid var(--line); border-radius:12px; padding:11px; font-size:13px; line-height:1.5; font-family:inherit; background:#fbfcfd; resize:none;}
+.sheet .btn{margin-top:10px;}
+</style>
+</head>
+<body>
+
+<header>
+  <h1>📋 블로그·SNS 복붙기</h1>
+  <p class="sub">폰 안에서만 작동 · 서버 전송 0%</p>
+</header>
+
+<main>
+  <section class="card" id="loaderCard">
+    <label class="btn primary" for="fileInput">📂 .md 파일 열기</label>
+    <input id="fileInput" type="file" accept=".md,.txt,.markdown,text/markdown,text/plain,*/*" hidden>
+    <button id="pasteToggle" class="btn ghost" type="button">📋 텍스트 붙여넣기</button>
+    <div id="pasteWrap" hidden>
+      <textarea id="pasteArea" placeholder="원고 내용을 여기에 붙여넣으세요.&#10;(노션·드라이브에서 복사한 텍스트도 그대로 인식합니다)"></textarea>
+      <div class="btnrow">
+        <button id="pasteLoad" class="btn primary" type="button">불러오기</button>
+        <button id="pasteCancel" class="btn ghost" type="button">취소</button>
+      </div>
+    </div>
+    <p class="hint">드라이브·채팅에서 받은 <b>.md</b> 파일을 고르면 제목·본문·태그·인스타·스레드가 자동으로 나뉩니다.</p>
+    <div class="btnrow" style="margin-top:10px">
+      <button id="sampleBtn" class="btn tiny" type="button">🧪 테스트 샘플 불러오기</button>
+    </div>
+  </section>
+
+  <div id="statusBar" class="statusbar" hidden>
+    <span>💾</span>
+    <span class="fname" id="statusName"></span>
+    <span id="statusTime"></span>
+    <button id="clearBtn" type="button">지우기</button>
+  </div>
+
+  <div id="emptyState" class="empty">
+    <strong>아직 연 원고가 없어요</strong>
+    위에서 <b>.md 파일</b>을 열거나 <b>텍스트를 붙여넣으면</b><br>복사할 곳별로 딱 나눠서 보여 드립니다.
+    <div class="lock">🔒 원고는 이 폰 안(브라우저 저장소)에서만 처리되고, 어디에도 전송·저장되지 않습니다.</div>
+  </div>
+
+  <div id="doc"></div>
+
+  <details class="help">
+    <summary>사용법 · 복사가 안 될 때</summary>
+    <ol>
+      <li><b>.md 파일 열기</b> → 원고를 고릅니다. 마지막에 연 원고는 다음에 열어도 자동 복원됩니다.</li>
+      <li><b>[서식+표 그대로 복사]</b>를 누르고 네이버 스마트에디터에 붙여넣으면 표·굵은 글씨가 그대로 들어갑니다.</li>
+      <li>버튼이 <b>✅ 복사됨</b>으로 바뀌고 초록 알림이 뜨면 복사된 것입니다.</li>
+      <li>브라우저가 복사를 막으면 <b>“길게 눌러 복사”</b> 창이 뜹니다. 내용을 길게 눌러 <b>전체 선택 → 복사</b>하세요.</li>
+      <li>홈 화면에 추가하면 앱처럼 열리고, 인터넷이 없어도 마지막 화면이 열립니다.</li>
+    </ol>
+  </details>
+
+  <footer>모든 처리는 이 기기 안에서만 · 원고 서버 전송 없음<br>빈 도구 페이지만 배포되며, 원고는 배포된 파일에 포함되지 않습니다.</footer>
+</main>
+
+<div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+<div id="sheet" class="sheet">
+  <div class="box">
+    <h3 id="sheetTitle">길게 눌러 복사</h3>
+    <p id="sheetDesc">아래 내용을 길게 눌러 전체 선택한 뒤 복사하세요.</p>
+    <textarea id="sheetText" readonly></textarea>
+    <button id="sheetClose" class="btn" type="button">닫기</button>
+  </div>
+</div>
+
+<script>
+"use strict";
+/* =========================================================
+   블로그·SNS 복붙기 — 단일 파일, 완전 로컬
+   원고 텍스트는 이 브라우저(localStorage) 밖으로 나가지 않습니다.
+   ========================================================= */
+
+const KEY = "blogcopy.v1";
+const $ = (s) => document.querySelector(s);
+
+/* ---------- 공통 유틸 ---------- */
+const len = (s) => Array.from(s || "").length;
+const esc = (s) => String(s == null ? "" : s)
+  .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
+  .replace(/"/g, "&quot;");
+
+function stripInline(s) {
+  return String(s || "")
+    .replace(/\*\*([^*]+)\*\*/g, "$1")
+    .replace(/(^|[^*])\*([^*\n]+)\*(?!\*)/g, "$1$2")
+    .replace(/`([^`]+)`/g, "$1")
+    .replace(/\[([^\]]+)\]\(([^)]+)\)/g, (m, t, u) => (t.trim() === u.trim() ? u : t + " " + u))
+    .replace(/[ \t]+$/gm, "")
+    .trim();
+}
+
+function cleanTitle(s) {
+  let t = String(s || "").replace(/^\s*[-*+]\s+/, "");
+  t = t.replace(/\*\*/g, "").replace(/^\*+|\*+$/g, "");
+  t = stripInline(t);
+  t = t.replace(/^\s*#{1,6}\s*/, "")
+    .replace(/[⭐★]/g, "")
+    .replace(/\s*\((?:공백[^)]*)?\d+\s*자\)\s*$/, "")
+    .replace(/^\s*["'“”‘’]|["'“”‘’]\s*$/g, "")
+    .replace(/\s{2,}/g, " ")
+    .trim();
+  return t;
+}
+
+/* ---------- 마크다운 → HTML (네이버 스마트에디터용 인라인 스타일) ---------- */
+const ST = {
+  p: "margin:0 0 12px;font-size:16px;line-height:1.75;color:#222;",
+  h2: "margin:22px 0 10px;font-size:21px;font-weight:800;line-height:1.4;color:#111;",
+  h3: "margin:22px 0 9px;font-size:19px;font-weight:800;line-height:1.4;color:#111;",
+  h4: "margin:18px 0 8px;font-size:17px;font-weight:800;line-height:1.45;color:#111;",
+  ul: "margin:0 0 12px;padding-left:22px;font-size:16px;line-height:1.75;color:#222;list-style-type:disc;list-style-position:outside;",
+  ol: "margin:0 0 12px;padding-left:24px;font-size:16px;line-height:1.75;color:#222;list-style-type:decimal;list-style-position:outside;",
+  li: "margin:0 0 6px;",
+  hr: "border:0;border-top:1px solid #e3e6ea;margin:22px 0;",
+  bq: "margin:14px 0;padding:10px 14px;border-left:4px solid #b9cfe8;background:#f5f8fc;color:#2b3440;font-size:15.5px;line-height:1.7;",
+  table: "border-collapse:collapse;width:100%;margin:14px 0;font-size:15px;color:#222;border:1px solid #cfd6dd;",
+  th: "border:1px solid #cfd6dd;background:#eef2f7;padding:8px 10px;font-weight:700;text-align:center;vertical-align:middle;line-height:1.5;",
+  td: "border:1px solid #cfd6dd;padding:8px 10px;vertical-align:top;line-height:1.55;",
+  code: "background:#f2f4f7;border-radius:4px;padding:1px 5px;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:.94em;",
+  a: "color:#1264c4;text-decoration:underline;",
+  pre: "margin:0 0 12px;padding:12px;background:#f7f9fb;border:1px solid #e3e7ec;border-radius:10px;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:13.5px;line-height:1.6;white-space:pre-wrap;",
+  bullet: "margin:0 0 7px 0;padding-left:0;font-size:16px;line-height:1.7;color:#222;"
+};
+
+function inlineMd(s) {
+  let t = esc(s);
+  t = t.replace(/`([^`]+)`/g, `<code style="${ST.code}">$1</code>`);
+  t = t.replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, `<a href="$2" style="${ST.a}">$1</a>`);
+  t = t.replace(/\*\*([^*]+)\*\*/g, `<strong style="font-weight:700">$1</strong>`);
+  t = t.replace(/(^|[^*])\*([^*\n]+)\*(?!\*)/g, "$1<em>$2</em>");
+  return t;
+}
+
+function isTableSep(line) {
+  const cells = line.trim().replace(/^\|/, "").replace(/\|$/, "").split("|");
+  return cells.length > 0 && cells.every((c) => /^\s*:?-{2,}:?\s*$/.test(c));
+}
+
+function splitRow(line) {
+  let t = line.trim();
+  if (t.startsWith("|")) t = t.slice(1);
+  if (t.endsWith("|")) t = t.slice(0, -1);
+  return t.split("|").map((c) => c.trim());
+}
+
+function mdToHtml(md) {
+  const lines = String(md || "").replace(/\r\n?/g, "\n").split("\n");
+  const out = [];
+  let i = 0;
+  while (i < lines.length) {
+    const line = lines[i];
+
+    if (/^\s*$/.test(line)) { i++; continue; }
+
+    /* 코드 블록 */
+    if (/^\s*```/.test(line)) {
+      const buf = [];
+      i++;
+      while (i < lines.length && !/^\s*```/.test(lines[i])) { buf.push(lines[i]); i++; }
+      i++;
+      out.push(`<pre style="${ST.pre}">${esc(buf.join("\n"))}</pre>`);
+      continue;
+    }
+
+    /* 표 */
+    if (/^\s*\|/.test(line) && i + 1 < lines.length && isTableSep(lines[i + 1])) {
+      const head = splitRow(line);
+      i += 2;
+      const rows = [];
+      while (i < lines.length && /^\s*\|/.test(lines[i])) { rows.push(splitRow(lines[i])); i++; }
+      let html = `<table style="${ST.table}"><thead><tr>`;
+      head.forEach((c) => { html += `<th style="${ST.th}">${inlineMd(c)}</th>`; });
+      html += `</tr></thead><tbody>`;
+      rows.forEach((r) => {
+        html += `<tr>`;
+        head.forEach((_, ci) => { html += `<td style="${ST.td}">${inlineMd(r[ci] || "")}</td>`; });
+        html += `</tr>`;
+      });
+      html += `</tbody></table>`;
+      out.push(html);
+      continue;
+    }
+
+    /* 구분선 */
+    if (/^\s*(---+|\*\*\*+|___+)\s*$/.test(line)) { out.push(`<hr style="${ST.hr}">`); i++; continue; }
+
+    /* 제목 */
+    const h = line.match(/^(#{1,6})\s+(.*)$/);
+    if (h) {
+      const lv = h[1].length;
+      const st = lv <= 2 ? ST.h2 : (lv === 3 ? ST.h3 : ST.h4);
+      const tag = lv <= 2 ? "h2" : (lv === 3 ? "h3" : "h4");
+      out.push(`<${tag} style="${st}">${inlineMd(h[2])}</${tag}>`);
+      i++;
+      continue;
+    }
+
+    /* 인용 */
+    if (/^\s*>\s?/.test(line)) {
+      const buf = [];
+      while (i < lines.length && /^\s*>\s?/.test(lines[i])) { buf.push(lines[i].replace(/^\s*>\s?/, "")); i++; }
+      out.push(`<div style="${ST.bq}">${buf.map((b) => inlineMd(b)).join("<br>")}</div>`);
+      continue;
+    }
+
+    /* 리스트 */
+    if (/^\s*([-*+])\s+/.test(line)) {
+      const items = [];
+      while (i < lines.length && /^\s*([-*+])\s+/.test(lines[i])) {
+        items.push(lines[i].replace(/^\s*([-*+])\s+/, "")); i++;
+      }
+      out.push(`<ul style="${ST.ul}">${items.map((t) => `<li style="${ST.li}">${inlineMd(t)}</li>`).join("")}</ul>`);
+      continue;
+    }
+    if (/^\s*\d+[.)]\s+/.test(line)) {
+      const items = [];
+      while (i < lines.length && /^\s*\d+[.)]\s+/.test(lines[i])) {
+        items.push(lines[i].replace(/^\s*\d+[.)]\s+/, "")); i++;
+      }
+      out.push(`<ol style="${ST.ol}">${items.map((t) => `<li style="${ST.li}">${inlineMd(t)}</li>`).join("")}</ol>`);
+      continue;
+    }
+
+    /* 가운뎃점 불릿 (원고에서 자주 쓰는 표기) */
+    if (/^\s*[·•]\s?/.test(line)) {
+      out.push(`<p style="${ST.bullet}">${inlineMd(line.trim())}</p>`);
+      i++;
+      continue;
+    }
+
+    /* 일반 문단: 빈 줄/블록 시작 전까지 <br>로 연결 */
+    const buf = [];
+    while (i < lines.length && !/^\s*$/.test(lines[i])
+      && !/^\s*```/.test(lines[i]) && !/^\s*\|/.test(lines[i])
+      && !/^\s*(---+|\*\*\*+|___+)\s*$/.test(lines[i])
+      && !/^#{1,6}\s+/.test(lines[i]) && !/^\s*>\s?/.test(lines[i])
+      && !/^\s*([-*+])\s+/.test(lines[i]) && !/^\s*\d+[.)]\s+/.test(lines[i])) {
+      buf.push(lines[i]); i++;
+    }
+    if (!buf.length) { buf.push(lines[i]); i++; }
+    out.push(`<p style="${ST.p}">${buf.map((b) => inlineMd(b)).join("<br>")}</p>`);
+  }
+  return out.join("\n");
+}
+
+/* ---------- 마크다운 → 평문 (복사용) ---------- */
+function mdToPlain(md) {
+  const lines = String(md || "").replace(/\r\n?/g, "\n").split("\n");
+  const out = [];
+  let i = 0;
+  let inFence = false;
+  while (i < lines.length) {
+    const raw = lines[i];
+    const s = raw.replace(/\s+$/, "");
+
+    if (/^\s*```/.test(s)) { inFence = !inFence; i++; continue; }
+    if (inFence) { out.push(raw); i++; continue; }
+
+    if (/^\s*(---+|\*\*\*+|___+)\s*$/.test(s)) { out.push("─".repeat(24)); i++; continue; }
+
+    if (s.trim().startsWith("|")) {
+      const block = [];
+      while (i < lines.length && lines[i].trim().startsWith("|")) { block.push(lines[i]); i++; }
+      const rows = [];
+      block.forEach((r) => {
+        const cells = splitRow(r).map((c) => c.replace(/\*\*/g, ""));
+        if (cells.every((c) => /^:?-{2,}:?$/.test(c) || c === "")) return;
+        rows.push(cells);
+      });
+      if (!rows.length) continue;
+      const head = rows[0];
+      const body = rows.slice(1);
+      if (head.length === 2 && /^(구분|항목|분류)$/.test(head[0])) {
+        body.forEach((c) => out.push(`${c[0]}: ${c[1]}`));
+      } else if (head.length >= 4) {
+        body.forEach((c) => {
+          const [a, b, chg, note] = c;
+          let line = `· ${a} ${b}`.replace(/\s+$/, "");
+          if (chg) line += ` (${chg.replace(/^\s*|\s*$/g, "")})`;
+          if (note) line += ` — ${note}`;
+          out.push(line.replace(/\(\)/g, "").replace(/\s+—\s*$/, ""));
+        });
+      } else {
+        body.forEach((c) => out.push("· " + c.filter(Boolean).join(" · ")));
+      }
+      continue;
+    }
+
+    const h = s.match(/^(#{1,6})\s+(.*)$/);
+    if (h) { out.push(h[2].trim()); i++; continue; }
+
+    out.push(s.replace(/^\s*>\s?/, ""));
+    i++;
+  }
+  let text = out.join("\n");
+  text = text.replace(/\*\*/g, "").replace(/`/g, "");
+  text = text.replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, (m, t, u) => (t.trim() === u.trim() ? u : t + " " + u));
+  text = text.replace(/^\s*[·•]\s?/gm, "· ");
+  text = text.replace(/\n{3,}/g, "\n\n");
+  return text.trim();
+}
+
+/* ---------- 문서 구조 분석 ---------- */
+function splitSections(lines) {
+  const secs = [];
+  let cur = { level: 0, title: "", lines: [] };
+  let inFence = false;
+  for (const ln of lines) {
+    if (/^\s*```/.test(ln)) { inFence = !inFence; cur.lines.push(ln); continue; }
+    if (!inFence) {
+      const m = ln.match(/^(#{1,6})\s+(.*)$/);
+      if (m && m[1].length <= 3) {
+        secs.push(cur);
+        cur = { level: m[1].length, title: m[2].trim(), lines: [] };
+        continue;
+      }
+    }
+    cur.lines.push(ln);
+  }
+  secs.push(cur);
+  return secs;
+}
+
+function fencesOf(lines) {
+  const res = [];
+  let inFence = false, buf = [];
+  for (const ln of lines) {
+    if (/^\s*```/.test(ln)) {
+      if (!inFence) { inFence = true; buf = []; }
+      else { inFence = false; res.push(buf.join("\n")); }
+      continue;
+    }
+    if (inFence) buf.push(ln);
+  }
+  return res;
+}
+
+function biggestFence(lines) {
+  const f = fencesOf(lines);
+  if (!f.length) return null;
+  return f.reduce((a, b) => (b.length > a.length ? b : a), "");
+}
+
+function subtreeLines(secs, idx) {
+  const base = secs[idx];
+  const out = base.lines.slice();
+  for (let j = idx + 1; j < secs.length; j++) {
+    if (secs[j].level <= base.level || secs[j].level === 0) break;
+    out.push("#".repeat(secs[j].level) + " " + secs[j].title);
+    out.push(...secs[j].lines);
+  }
+  return out;
+}
+
+function sectionText(secs, idx) {
+  if (!secs || idx < 0 || !secs[idx]) return "";
+  const lines = subtreeLines(secs, idx);
+  const f = biggestFence(lines);
+  if (f !== null && f.trim()) return f.replace(/[ \t]+$/gm, "").trim();
+  const out = [];
+  let inFence = false;
+  for (const ln of lines) {
+    if (/^\s*```/.test(ln)) { inFence = !inFence; continue; }
+    if (inFence) { out.push(ln); continue; }
+    if (/^\s*$/.test(ln)) { if (out.length && out[out.length - 1] !== "") out.push(""); continue; }
+    out.push(ln);
+  }
+  return out.join("\n").replace(/\n{3,}/g, "\n\n").trim();
+}
+
+function bestSection(secs, re, notRe) {
+  const cands = secs.map((s, i) => ({ s, i }))
+    .filter(({ s }) => s.level >= 2 && re.test(s.title) && (!notRe || !notRe.test(s.title)))
+    .map((o) => ({ ...o, t: sectionText(secs, o.i) }))
+    .filter((o) => o.t)
+    .sort((a, b) => b.t.length - a.t.length);
+  return cands.length ? cands[0] : null;
+}
+
+function analyze(raw) {
+  const text = String(raw || "").replace(/^\uFEFF/, "").replace(/\r\n?/g, "\n");
+  const lines = text.split("\n");
+  const secs = splitSections(lines);
+
+  const secAt = (re, opts = {}) => secs.find((s) =>
+    s.level >= (opts.minLevel || 2) && re.test(s.title) && (!opts.not || !opts.not.test(s.title)));
+
+  /* 문서 제목 */
+  let docTitle = "";
+  const h1 = lines.find((l) => /^#\s+/.test(l));
+  if (h1) docTitle = h1.replace(/^#\s+/, "").trim();
+
+  /* --- 제목 3안 --- */
+  const titles = [];
+  const cleanType = (t) => String(t || "")
+    .replace(/\([^)]*\)/g, "").replace(/[⭐★]/g, "")
+    .replace(/^[·\-–:|,\s]+|[·\-–:|,\s]+$/g, "").replace(/[:：]$/, "").trim();
+  const addTitle = (t, type, star) => {
+    const v = cleanTitle(t);
+    if (!v || len(v) < 4) return;
+    if (titles.some((x) => x.title === v)) return;
+    titles.push({ title: v, type: cleanType(type), star: !!star });
+  };
+
+  /* (a) `### 1안 · 검색 집중형 (44자 · 기본 추천 ⭐)` + 코드블록 */
+  secs.forEach((s, i) => {
+    const m = s.title.match(/^([123])\s*안\s*(?:[·\-–:|]\s*)?(.*)$/);
+    if (!m) return;
+    const tail = m[2] || "";
+    const star = /⭐|기본\s*추천/.test(tail);
+    const type = tail.replace(/\([^)]*\)/g, "").replace(/[⭐]/g, "").replace(/^[·\-–:|,\s]+|[·\-–:|,\s]+$/g, "").trim();
+    const body = sectionText(secs, i);
+    if (body && len(body) < 160) addTitle(body.split("\n")[0], type, star);
+  });
+
+  /* (b) `- ① 검색 집중형(28~36자): **제목**` — "추천 제목" 구역 안에서만 */
+  const reList = /^\s*(?:[-*+]\s*)?([①②③]|[123][.)])\s*([^:：]{0,28}?)\s*[:：]\s*(.+)$/;
+  const titleSecs = secs.filter((s) => s.level >= 2 && /추천\s*제목|제목\s*3|제목\s*트랙|제목\s*안|제목\s*3안/.test(s.title) && !/본문/.test(s.title));
+  for (const sec of titleSecs) {
+    for (const ln of sec.lines) {
+      const m = ln.match(reList);
+      if (!m) continue;
+      addTitle(m[3], m[2], /⭐|기본\s*추천/.test(ln));
+    }
+  }
+
+  /* (c) 표 형태: `| 3안 | 하이브리드형 | 제목 | 40자 |` */
+  for (let i = 0; i < lines.length; i++) {
+    if (!/^\s*\|/.test(lines[i])) continue;
+    if (i + 1 >= lines.length || !isTableSep(lines[i + 1])) continue;
+    let j = i + 1;
+    while (j < lines.length && /^\s*\|/.test(lines[j])) {
+      const cells = splitRow(lines[j]);
+      if (cells.length >= 3 && /^([123]\s*안|[①②③])$/.test(cells[0].replace(/\*/g, "").trim())) {
+        const cands = cells.slice(1).map((c) => cleanTitle(c)).filter((c) => len(c) >= 8);
+        if (cands.length) addTitle(cands.reduce((a, b) => (len(b) > len(a) ? b : a)), cleanTitle(cells[1]), /⭐/.test(lines[j]));
+      }
+      j++;
+    }
+    i = j;
+  }
+
+  /* --- 블로그 본문: "본문" 구역 중 내용이 가장 많은 곳 --- */
+  const bodyCand = bestSection(secs, /본문/, /네이버\s*블로그|인스타|스레드|클립|카드뉴스|태그/);
+  let body = bodyCand ? bodyCand.t : "";
+  if (!body) {
+    const blog = secs.filter((s) => s.level === 2 && /블로그/.test(s.title) && !/인스타|스레드|클립/.test(s.title));
+    let best = "";
+    blog.forEach((s) => fencesOf(s.lines).forEach((f) => { if (f.length > best.length) best = f; }));
+    body = best;
+  }
+
+  /* --- 블로그 태그: "태그" 구역 중 해시태그가 실제로 들어 있는 곳 --- */
+  const tagCands = secs.map((s, i) => ({ s, i }))
+    .filter(({ s }) => s.level >= 2 && /태그/.test(s.title)
+      && !/정보\s*태그|추천\s*정보|카드뉴스|클립|인스타|스레드/.test(s.title))
+    .map((o) => {
+      const t = sectionText(secs, o.i);
+      const found = t.match(/#[^\s#<>\[\](){}"'`]+/g) || [];
+      return { s: o.s, i: o.i, t, tags: found };
+    })
+    .filter((o) => o.tags.length)
+    .sort((a, b) => {
+      const ab = /블로그\s*태그/.test(a.s.title) ? 1 : 0;
+      const bb = /블로그\s*태그/.test(b.s.title) ? 1 : 0;
+      return bb - ab || b.tags.length - a.tags.length;
+    });
+  let tags = tagCands.length ? [...new Set(tagCands[0].tags)].join(" ") : "";
+  if (!tags) {
+    for (const ln of lines) {
+      if (/블로그[^\n]*태그[^\n]*[:：]/.test(ln)) {
+        const found = (ln.slice(ln.indexOf(":") >= 0 ? ln.indexOf(":") : 0).match(/#[^\s#<>\[\](){}"'`]+/g) || []);
+        if (found.length) { tags = [...new Set(found)].join(" "); break; }
+      }
+    }
+  }
+
+  /* --- 인스타 캡션 --- */
+  const instaCand = bestSection(secs, /인스타|instagram/i, /스레드|threads|패키지/);
+  let insta = instaCand ? instaCand.t : "";
+  insta = stripInline(insta.replace(/^\s*```[a-z]*\s*/i, "").replace(/```\s*$/, "")).trim();
+
+  /* --- 스레드 --- */
+  const thCand = bestSection(secs, /스레드|threads/i, /인스타|instagram|패키지/);
+  let threads = thCand ? thCand.t : "";
+  threads = stripInline(threads.replace(/^\s*```[a-z]*\s*/i, "").replace(/```\s*$/, "")).trim();
+
+  const tagCount = (str) => (str.match(/#[^\s#]+/g) || []).length;
+
+  return {
+    raw: text,
+    docTitle,
+    titles,
+    body,
+    bodyHtml: body ? mdToHtml(body) : "",
+    bodyPlain: body ? mdToPlain(body) : "",
+    tags,
+    insta,
+    instaTags: tagCount(insta),
+    threads,
+    found: {
+      titles: titles.length > 0,
+      body: !!body,
+      tags: !!tags,
+      insta: !!insta,
+      threads: !!threads
+    }
+  };
+}
+
+/* ---------- 화면 ---------- */
+let current = null;   // { name, at, data }
+
+function toast(msg, isErr) {
+  const t = $("#toast");
+  t.textContent = msg;
+  t.classList.toggle("err", !!isErr);
+  t.classList.add("show");
+  clearTimeout(t._h);
+  t._h = setTimeout(() => t.classList.remove("show"), 2000);
+}
+
+function flash(btn, ok) {
+  if (!btn) return;
+  const old = btn.dataset.label || btn.innerHTML;
+  btn.dataset.label = old;
+  btn.innerHTML = ok ? "✅ 복사됨" : "복사 실패";
+  btn.classList.toggle("done", !!ok);
+  clearTimeout(btn._h);
+  btn._h = setTimeout(() => {
+    btn.innerHTML = btn.dataset.label;
+    btn.classList.remove("done");
+  }, 1900);
+}
+
+/* ---------- 복사 ---------- */
+function showSheet(text, title) {
+  $("#sheetTitle").textContent = title || "길게 눌러 복사";
+  $("#sheetText").value = text;
+  $("#sheet").classList.add("show");
+  setTimeout(() => {
+    const ta = $("#sheetText");
+    ta.focus();
+    ta.select();
+    ta.setSelectionRange(0, ta.value.length);
+  }, 80);
+}
+
+function copyBySelection(html, text) {
+  const holder = document.createElement("div");
+  holder.contentEditable = "true";
+  holder.setAttribute("aria-hidden", "true");
+  holder.style.cssText = "position:fixed;left:-9999px;top:0;width:10px;height:10px;overflow:hidden;opacity:0;";
+  holder.innerHTML = html || esc(text).replace(/\n/g, "<br>");
+  document.body.appendChild(holder);
+  const sel = window.getSelection();
+  const range = document.createRange();
+  range.selectNodeContents(holder);
+  sel.removeAllRanges();
+  sel.addRange(range);
+  let ok = false;
+  try { ok = document.execCommand("copy"); } catch (e) { ok = false; }
+  sel.removeAllRanges();
+  holder.remove();
+  return ok;
+}
+
+async function copyPlain(text) {
+  try {
+    if (navigator.clipboard && window.isSecureContext) {
+      await navigator.clipboard.writeText(text);
+      return true;
+    }
+  } catch (e) { /* fall through */ }
+  return copyBySelection(null, text);
+}
+
+async function copyRich(html, text) {
+  try {
+    if (navigator.clipboard && window.ClipboardItem && window.isSecureContext) {
+      const item = new ClipboardItem({
+        "text/html": new Blob([html], { type: "text/html" }),
+        "text/plain": new Blob([text], { type: "text/plain" })
+      });
+      await navigator.clipboard.write([item]);
+      return true;
+    }
+  } catch (e) { /* fall through */ }
+  return copyBySelection(html, text);
+}
+
+async function doCopy(btn, { html, text, label }) {
+  if (!text) { toast("복사할 내용이 없습니다", true); return; }
+  let ok = false;
+  try { ok = html ? await copyRich(html, text) : await copyPlain(text); } catch (e) { ok = false; }
+  if (ok) {
+    flash(btn, true);
+    toast((label || "복사") + " 완료 — 붙여넣기 하세요");
+  } else {
+    flash(btn, false);
+    toast("자동 복사가 막혀 있어요. 길게 눌러 복사하세요", true);
+    showSheet(text, (label || "복사") + " — 길게 눌러 복사");
+  }
+}
+
+/* ---------- 렌더 ---------- */
+function pillForThreads(n) {
+  const over = n > 500;
+  return `<span class="pill ${over ? "over" : "ok"}">${n} / 500자${over ? " · 초과" : ""}</span>`;
+}
+
+function missingBox(what, how) {
+  return `<div class="missing">이 문서에서 <b>${esc(what)}</b> 구역을 찾지 못했습니다.${how ? "<br>" + esc(how) : ""}</div>`;
+}
+
+function render(store) {
+  const d = store.data;
+  const root = $("#doc");
+  root.innerHTML = "";
+  $("#emptyState").hidden = !!d.raw;
+  $("#statusBar").hidden = !d.raw;
+  $("#loaderCard").classList.toggle("compact", !!d.raw);
+  $("#pasteWrap").hidden = true;
+
+  if (!d.raw) return;
+
+  const parts = [];
+
+  /* 1. 제목 */
+  let titleHtml = `<section class="card"><h2>1. 블로그 제목 <span class="meta">${d.titles.length}안 · 안마다 따로 복사</span></h2>`;
+  if (!d.found.titles) {
+    titleHtml += missingBox("추천 제목", "`### 1안 · 유형` 또는 `- ① 유형: 제목` 형식이면 자동으로 잡힙니다. 아래 본문은 그대로 쓸 수 있습니다.");
+  } else {
+    d.titles.forEach((t, i) => {
+      const no = i + 1;
+      titleHtml += `<div class="titleItem">
+        <div class="rowTop">
+          <span class="badge ${t.star ? "star" : ""}">${no}안${t.star ? " ⭐" : ""}</span>
+          ${t.type ? `<span class="type">${esc(t.type)}</span>` : ""}
+          <span class="cnt">${len(t.title)}자</span>
+        </div>
+        <p class="titleText">${esc(t.title)}</p>
+        <button class="btn small" type="button" data-copy="title" data-i="${i}">제목 복사</button>
+      </div>`;
+    });
+  }
+  titleHtml += `</section>`;
+  parts.push(titleHtml);
+
+  /* 2. 본문 */
+  let bodyHtml = `<section class="card"><h2>2. 블로그 본문 <span class="meta">표·굵기 유지</span></h2>`;
+  if (!d.found.body) {
+    bodyHtml += missingBox("본문", "`## 3. 본문 원고` 또는 `### 본문` 아래 내용을 본문으로 인식합니다.");
+  } else {
+    bodyHtml += `<button class="btn primary" type="button" data-copy="body-rich">📋 서식+표 그대로 복사 (블로그용)</button>
+      <div class="btnrow"><button class="btn small" type="button" data-copy="body-plain">평문 복사</button>
+      <span class="cnt" style="align-self:center">공백 제외 ${len(d.bodyPlain.replace(/\s/g, ""))}자</span></div>
+      <p class="previewLabel">미리보기 <span>(네이버에 붙여넣으면 이 모양)</span></p>
+      <div class="preview">${d.bodyHtml}</div>`;
+  }
+  bodyHtml += `</section>`;
+  parts.push(bodyHtml);
+
+  /* 3. 태그 */
+  let tagHtml = `<section class="card"><h2>3. 블로그 태그</h2>`;
+  if (!d.found.tags) {
+    tagHtml += missingBox("블로그 태그", "`### 블로그 태그` 또는 `- 블로그 복붙용 태그: #…` 줄을 인식합니다.");
+  } else {
+    tagHtml += `<button class="btn" type="button" data-copy="tags">태그 복사</button>
+      <pre class="raw">${esc(d.tags)}</pre>
+      <p class="hint">태그 ${len(d.tags.match(/#[^\s#]+/g) || [])}개 · ${len(d.tags)}자</p>`;
+  }
+  tagHtml += `</section>`;
+  parts.push(tagHtml);
+
+  /* 4. 인스타 */
+  let instaHtml = `<section class="card"><h2>4. 인스타 캡션 <span class="meta">카드뉴스용</span></h2>`;
+  if (!d.found.insta) {
+    instaHtml += missingBox("인스타 캡션", "`## [2] 카드뉴스(인스타)` 또는 `### 인스타 캡션` 아래를 인식합니다.");
+  } else {
+    const over = d.instaTags !== 5;
+    instaHtml += `<button class="btn primary" type="button" data-copy="insta">인스타 복사</button>
+      <p class="hint">${len(d.insta)}자 · 태그 ${d.instaTags}개${over ? " (권장 5개)" : " ✓"}</p>
+      <pre class="raw">${esc(d.insta)}</pre>`;
+  }
+  instaHtml += `</section>`;
+  parts.push(instaHtml);
+
+  /* 5. 스레드 */
+  let thHtml = `<section class="card"><h2>5. 스레드 <span class="meta">Threads</span></h2>`;
+  if (!d.found.threads) {
+    thHtml += missingBox("스레드 글", "`## [3] 스레드(Threads)` 또는 `### 스레드 타래` 아래를 인식합니다.");
+  } else {
+    thHtml += `<button class="btn primary" type="button" data-copy="threads">스레드 복사</button>
+      <p class="hint">${pillForThreads(len(d.threads))}</p>
+      <pre class="raw">${esc(d.threads)}</pre>`;
+  }
+  thHtml += `</section>`;
+  parts.push(thHtml);
+
+  root.innerHTML = parts.join("");
+}
+
+function setStatus(store) {
+  $("#statusName").textContent = store.name || "붙여넣은 텍스트";
+  const d = new Date(store.at || Date.now());
+  const p = (n) => String(n).padStart(2, "0");
+  $("#statusTime").textContent = `${p(d.getMonth() + 1)}/${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
+}
+
+function loadText(text, name, opts = {}) {
+  const data = analyze(text);
+  current = { name: name || "", at: Date.now(), data };
+  render(current);
+  setStatus(current);
+  if (!opts.silent) saveCurrent();
+  window.scrollTo({ top: 0, behavior: "smooth" });
+  if (opts.silent) toast("마지막 원고를 복원했습니다");
+  else {
+    const d = data;
+    const okN = Object.values(d.found).filter(Boolean).length;
+    if (okN === 0) toast("구역을 찾지 못했어요. 형식을 확인해 주세요", true);
+    else toast(`${okN}개 구역을 찾았습니다`);
+  }
+}
+
+function saveCurrent() {
+  if (!current) return;
+  try {
+    localStorage.setItem(KEY, JSON.stringify({ name: current.name, at: current.at, text: current.data.raw }));
+  } catch (e) { /* 저장 차단(시크릿 모드 등)은 무시 — 도구는 그대로 동작 */ }
+}
+
+function restore() {
+  try {
+    const s = JSON.parse(localStorage.getItem(KEY) || "null");
+    if (s && s.text) { loadText(s.text, s.name, { silent: true }); }
+  } catch (e) { /* noop */ }
+}
+
+/* ---------- 이벤트 ---------- */
+document.addEventListener("click", (e) => {
+  const btn = e.target.closest("[data-copy]");
+  if (!btn || !current) return;
+  const d = current.data;
+  switch (btn.dataset.copy) {
+    case "title": {
+      const t = d.titles[Number(btn.dataset.i)];
+      if (t) doCopy(btn, { text: t.title, label: "제목" });
+      break;
+    }
+    case "body-rich":
+      doCopy(btn, { html: d.bodyHtml, text: d.bodyPlain, label: "본문(서식)" });
+      break;
+    case "body-plain":
+      doCopy(btn, { text: d.bodyPlain, label: "본문(평문)" });
+      break;
+    case "tags":
+      doCopy(btn, { text: d.tags, label: "태그" });
+      break;
+    case "insta":
+      doCopy(btn, { text: d.insta, label: "인스타 캡션" });
+      break;
+    case "threads":
+      doCopy(btn, { text: d.threads, label: "스레드" });
+      break;
+  }
+});
+
+$("#fileInput").addEventListener("change", async (e) => {
+  const f = e.target.files && e.target.files[0];
+  if (!f) return;
+  try {
+    const text = await readFile(f);
+    loadText(text, f.name);
+  } catch (err) {
+    toast("파일을 읽지 못했습니다", true);
+  }
+  e.target.value = "";
+});
+
+function readFile(file) {
+  if (file.text) return file.text();
+  return new Promise((res, rej) => {
+    const r = new FileReader();
+    r.onload = () => res(String(r.result || ""));
+    r.onerror = rej;
+    r.readAsText(file, "utf-8");
+  });
+}
+
+$("#pasteToggle").addEventListener("click", () => {
+  const w = $("#pasteWrap");
+  w.hidden = !w.hidden;
+  if (!w.hidden) $("#pasteArea").focus();
+});
+
+$("#pasteCancel").addEventListener("click", () => {
+  $("#pasteWrap").hidden = true;
+  $("#pasteArea").value = "";
+});
+
+$("#pasteLoad").addEventListener("click", () => {
+  const v = $("#pasteArea").value;
+  if (!v.trim()) { toast("붙여넣은 내용이 없습니다", true); return; }
+  $("#pasteWrap").hidden = true;
+  loadText(v, "붙여넣은 텍스트");
+  $("#pasteArea").value = "";
+});
+
+$("#sampleBtn").addEventListener("click", () => loadText(SAMPLE, "테스트_샘플.md"));
+
+$("#clearBtn").addEventListener("click", () => {
+  if (!confirm("마지막 원고를 이 기기에서 지울까요?")) return;
+  try { localStorage.removeItem(KEY); } catch (e) {}
+  current = null;
+  $("#doc").innerHTML = "";
+  $("#emptyState").hidden = false;
+  $("#statusBar").hidden = true;
+  toast("지웠습니다");
+});
+
+$("#sheetClose").addEventListener("click", () => $("#sheet").classList.remove("show"));
+$("#sheet").addEventListener("click", (e) => { if (e.target.id === "sheet") $("#sheet").classList.remove("show"); });
+
+/* ---------- 내장 테스트 샘플 (가상 데이터) ---------- */
+const SAMPLE = `# 2026-12-01 (화) 테스트 샘플 (파싱 구조 확인용)
+
+**테스트 채널** · 🧪 복붙기 점검용 가상 원고
+
+| 구분 | 내용 |
+| --- | --- |
+| 기준 시각 | 2026-12-01 (화) 06:30 KST |
+| 수록 | [1] 네이버 블로그 · [2] 카드뉴스(인스타) · [3] 스레드(Threads) |
+
+> **사용법**: 이 문서는 도구가 구조를 제대로 나누는지 확인하는 **가상 샘플**입니다. 실제 원고가 아닙니다.
+
+---
+
+## [1] 네이버 블로그 — 제목 · 본문 · 태그
+
+추천 제목 3안 — 안마다 한 줄씩 따로 들어 있습니다(3안이 기본 추천 ⭐).
+
+### 1안 · 검색 집중형 (36자)
+
+\`\`\`text
+샘플 검색형 제목입니다, 표와 굵은 글씨가 그대로 복사되는지 확인
+\`\`\`
+
+---
+
+### 2안 · 홈판 집중형 (36자)
+
+\`\`\`text
+샘플 홈판형 제목입니다, 다음 주 일정까지 한 번에 정리해 봅니다
+\`\`\`
+
+---
+
+### 3안 · 하이브리드형 (31자 · 기본 추천 ⭐)
+
+\`\`\`text
+샘플 하이브리드 제목, 표·태그·스레드까지 한 번에 복사
+\`\`\`
+
+---
+
+### 본문 (공백 제외 334자) — 아래 코드블록 전체를 복사해 제목 아래에 붙여넣기
+
+\`\`\`text
+이 문단은 샘플 본문의 도입부입니다. **굵은 글씨**와 표가 스마트에디터에서 어떻게 붙는지 확인하세요.
+
+#### 📊 샘플 지표 표 (11/24~11/28)
+
+| 지표 | 종가 | 주간 등락률 | 비고 |
+| --- | --- | --- | --- |
+| 가상지수 A | 3,120.45 | +1.24% | 3거래일 상승 |
+| 가상지수 B | 845.10 | -0.86% | 700선 유지 |
+| 가상 환율 | 1,310.5원 | -3.2원 | 15:30 마감 |
+
+#### 💡 확인할 점 3가지
+
+**① 표가 진짜 표로 붙는지** — 세로줄(|) 기호가 그대로 보이면 실패입니다.
+
+**② 굵은 글씨가 유지되는지** — 위 문장의 앞부분처럼 나와야 합니다.
+
+**③ 줄바꿈이 살아 있는지** — 문단 사이 간격이 유지되어야 합니다.
+
+✍️ 1인칭 코멘트 자리
+
+[직접 1줄 추가 추천: 이 문장은 샘플이므로 실제 원고에서는 본인 표현으로 바꾸세요.]
+
+여러분은 이런 표를 블로그에 자주 쓰시나요?
+
+📌 출처: 테스트 샘플 (2026-12-01 기준)
+\`\`\`
+
+### 블로그 태그 (5개 · 샘플)
+
+\`\`\`text
+#샘플태그 #표복사 #굵은글씨 #스마트에디터 #복붙테스트
+\`\`\`
+
+---
+
+## [2] 카드뉴스(인스타) — 요약본 · 태그 5개
+
+샘플 캡션입니다. 태그는 정확히 5개입니다.
+
+\`\`\`text
+표와 서식, 아직도 손으로 다시 만들고 계신가요?
+복붙기에서는 한 번에 그대로 붙습니다.
+·
+📊 샘플 지표
+· 가상지수 A 3,120.45 (+1.24%)
+· 가상지수 B 845.10 (-0.86%)
+·
+다음 주에도 같은 형식으로 확인해 보세요.
+자세한 내용은 프로필 링크에 정리했습니다.
+#샘플태그 #표복사 #스마트에디터 #복붙테스트 #블로그도구
+\`\`\`
+
+---
+
+## [3] 스레드(Threads) — 게시용 글
+
+샘플 스레드 글입니다.
+
+\`\`\`text
+표 복사, 아직도 손으로 다시 만드시나요?
+
+📊 샘플 지표
+가상지수 A 3,120.45 (+1.24%) · 가상지수 B 845.10 (-0.86%)
+
+📅 다음 주
+· 12/1(화) 샘플 일정 1
+· 12/3(목) 샘플 일정 2
+
+---
+이 도구에서 가장 자주 쓰실 버튼은 어느 쪽인가요?
+📊 표·굵기까지 그대로 붙는 본문 복사를 먼저 확인해 보세요.
+https://blog.naver.com/example
+\`\`\`
+
+---
+
+## 근거
+
+- 내장 샘플: 가상 데이터. 실제 원고·계정 정보 없음.
+`;
+
+/* ---------- 시작 ---------- */
+$("#emptyState").hidden = false;
+restore();
+
+if ("serviceWorker" in navigator && location.protocol === "https:") {
+  window.addEventListener("load", () => {
+    navigator.serviceWorker.register("sw.js").catch(() => {});
+  });
+}
+</script>
+</body>
+</html>
