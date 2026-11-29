@@ -1234,19 +1234,9 @@
     }).catch(function(){ return null; });
   }
 
-  var CACHE_MAX_BYTES = 45 * 1024 * 1024;   // 이보다 큰 영상은 기기 저장을 건너뛴다
-
   function cacheVideo(pos){
     if (!S.file) return;
     var file = S.file;
-    // 너무 큰 영상은 기기에 저장하지 않는다 — 재생·주석 작업은 그대로 이어지고, 알림도 띄우지 않는다
-    if ((file.size || 0) > CACHE_MAX_BYTES){
-      cacheState = 'fail';
-      if (btnForget) btnForget.hidden = true;
-      // 남아 있던 이전 영상 저장본은 비워 둔다 (다음에 열었을 때 엉뚱한 영상이 뜨지 않도록)
-      idbWrite(function(st){ st.clear(); });
-      return;
-    }
     var rec = {
       v: 1,
       name: file.name || 'video.mp4',
@@ -1257,7 +1247,7 @@
       pos: Math.max(0, pos || 0),
       savedAt: Date.now()
     };
-    // 이전 저장본을 먼저 비우고 새로 저장해 용량이 쌓이지 않게 한다
+    // 이전 저장본을 먼저 비우고 새로 저장해 용량이 쌓이지 않게 한다 (크기와 상관없이 항상 저장 시도 — 창을 닫았다 열어도 영상이 그대로 복원되도록)
     // 저장이 막혀도(용량·사생활 보호 모드) 조용히 넘어간다 — 화면을 가리는 경고는 띄우지 않는다
     idbWrite(function(st){ st.clear(); st.put(rec, IDB_KEY); }).then(function(ok){
       cacheState = ok ? 'ok' : 'fail';
