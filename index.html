@@ -1060,7 +1060,11 @@
     stallBusy: false,    // 멈춤 복구로 소스를 다시 연결하는 중인지
     stallCount: 0,       // 30초 창의 복구 횟수(무한 반복 방지)
     stallWindowAt: 0,
-    stallGaveUp: false
+    stallGaveUp: false,
+    memBlob: null,       // content:// 원본을 백그라운드에서 통째로 받아둔 메모리 사본
+    memSeq: 0,           // 메모리 사본 세대 번호 (이전 영상의 늦은 도착 차단)
+    memPending: false,   // 메모리 사본을 아직 읽는 중인지
+    memPendingAt: 0      // 메모리 사본 읽기를 시작한 시각
   };
 
   /* ---------------- utils ---------------- */
@@ -1232,6 +1236,24 @@
     }).catch(function(){ return false; });
   }
 
+  /* 지금 열어 둔 영상에 쓸 수 있는 저장본인지.
+     IndexedDB에는 영상 하나만 남으므로, 다른 영상이 들어 있는 상태에서 재연결하면
+     직전 영상(예: 1막)으로 통째로 바뀌어 버린다. 이름과 크기가 모두 같을 때만 인정한다. */
+  function recMatchesCurrent(rec){
+    if (!rec || !rec.blob || !S.file) return false;
+    if (rec.name !== S.file.name) return false;
+    if ((rec.size || 0) !== (S.file.size || 0)) return false;
+    return true;
+  }
+
+  /* 새 소스로 쓸 Blob 고르기 — 메모리 사본 → (현재 영상과 일치하는) 기기 저장본 → 원본 파일.
+     절대 다른 영상의 Blob을 쓰지 않는다. */
+  function sourceBlobFor(rec){
+    if (S.memBlob) return S.memBlob;              // content://를 다시 읽지 않는다
+    if (recMatchesCurrent(rec)) return rec.blob;
+    return S.file;
+  }
+
   function idbRead(){
     return idbOpen().then(function(db){
       if (!db) return null;
@@ -1292,18 +1314,26 @@
     if (!S.file || S.fromCache || S.cachedInitial || cacheState === 'fail') return;
     if (S.switching) return;   // 재연결 중에는 원본을 읽지 않는다
     if (!video.videoWidth || video.readyState < 2) return;
+    // 메모리 사본을 읽는 중이면 그것이 끝난 뒤 저장한다.
+    // (content:// 원본을 <video>와 IndexedDB가 동시에 읽는 경합을 원천 차단)
+    // 단, 원본 읽기가 20초 넘게 안 끝나면(멈춘 스트림) 포기하고 원본으로 저장한다.
+    if (S.memPending){
+      if (Date.now() - (S.memPendingAt || 0) < 20000) return;
+      S.memPending = false;
+    }
     var playing = !video.paused && !video.ended;
     if (!force && playing && bufferedAhead() < 8) return;
     S.cachedInitial = true;
     stopCacheArm();
     var file = S.file;
+    var storeBlob = S.memBlob || file;
     var rec = {
       v: 1,
       name: file.name || 'video.mp4',
       type: file.type || 'video/mp4',
       lastModified: file.lastModified || Date.now(),
-      size: file.size || 0,
-      blob: file,
+      size: storeBlob.size || file.size || 0,
+      blob: storeBlob,
       pos: readPos(file),   // 예전 저장본과 호환용(위치는 localStorage가 우선)
       savedAt: Date.now()
     };
@@ -1356,6 +1386,34 @@
   /* ---------------- video ---------------- */
   var ACCEPT_EXT = /\.(mp4|m4v|mov|webm|ogv|ogg|mkv|avi|wmv|flv|3gp)$/i;
 
+  var MEM_BLOB_MAX = 150 * 1024 * 1024;   // 이 크기 이하만 메모리 사본을 만든다
+
+  /* 안드로이드 content:// 파일은 <video>가 읽는 스트림이 중간에 끊겨 재생이 멈추거나
+     재연결 시 다시 열리지 않는 일이 있다. 열자마자 메모리에 통째로 받아두고,
+     재연결·멈춤 복구는 이 메모리 사본으로만 하면 원본 스트림에 다시 손대지 않는다. */
+  function primeMemBlob(f, seq){
+    if (!f || S.fromCache) return;                   // 복원본은 이미 Blob이라 그대로 쓴다
+    if (typeof f.arrayBuffer !== 'function') return;
+    if (!(f.size > 0 && f.size <= MEM_BLOB_MAX)) return;
+    S.memBlob = null;
+    S.memPending = true;
+    S.memPendingAt = Date.now();
+    var p = null;
+    try { p = f.arrayBuffer(); } catch(e){ S.memPending = false; return; }
+    if (!p || !p.then){ S.memPending = false; return; }
+    p.then(function(buf){
+      if (seq !== S.memSeq || S.file !== f) return;   // 그사이 다른 영상을 열었으면 버린다
+      S.memPending = false;
+      try { S.memBlob = new Blob([buf], { type: f.type || 'video/mp4' }); } catch(e){ S.memBlob = null; }
+      // 메모리 사본이 준비됐으니, 미뤄 둔 기기 저장을 이어간다
+      if (S.memBlob && !S.cachedInitial) cacheVideoOnce(false);
+    }).catch(function(){
+      if (seq !== S.memSeq || S.file !== f) return;
+      S.memPending = false;                            // 실패해도 원본으로 그대로 동작한다
+      if (!S.cachedInitial) cacheVideoOnce(false);
+    });
+  }
+
   function looksLikeVideo(f){
     if (!f) return false;
     if (f.type && f.type.indexOf('video/') === 0) return true;
@@ -1379,6 +1437,12 @@
     // "재생할 수 없습니다"로 오탐한다. 3초 뒤에 회수한다.
     var prevUrl = S.objectUrl;
     if (prevUrl) setTimeout(function(){ try { URL.revokeObjectURL(prevUrl); } catch(e){} }, 3000);
+    // 이전 영상의 메모리 사본·저장본과 섞이지 않게 세대를 올리고 비운다
+    S.memSeq = (S.memSeq || 0) + 1;
+    S.memBlob = null;
+    S.memPending = false;
+    clearTimeout(playRetryTimer);   // 이전 영상의 재생 재시도가 남아 있으면 취소
+    var myMemSeq = S.memSeq;
     S.objectUrl = URL.createObjectURL(f);
     S.file = f;
     S.fromCache = !!opts.fromCache;
@@ -1406,6 +1470,8 @@
     dropZone.classList.add('has-video');
     video.src = S.objectUrl;
     try { video.load(); } catch(e){}
+    // content:// 원본을 백그라운드에서 메모리로 복사해 둔다(150MB 이하만)
+    setTimeout(function(){ if (myMemSeq === S.memSeq && S.file === f) primeMemBlob(f, myMemSeq); }, 0);
     video.playbackRate = 1;
     setRateUI(1);
     // 로드 세대 번호: 이번에 연 영상의 리스너만 반응하게 막는다.
@@ -1565,27 +1631,44 @@
   }
 
   // 재생 요청 + 자동 복구
-  //  1) AbortError(직전 일시정지·seek에 겹친 요청) → 150ms 뒤 한 번만 다시 시도
+  //  1) AbortError(직전 일시정지·탐색과 겹친 요청) → 오류로 단정하지 않고
+  //     canplay를 기다렸다가(없으면 200ms 뒤) 조용히 한 번 더 재생 — 최대 2회
   //  2) 그 밖의 오류, 또는 재시도도 실패 → 소스를 1회 새로 연결
   //  3) 그마저 실패하면 원인(오류 이름)을 그대로 보여 준다
   function playWithRecovery(){
     var p = null;
-    try { p = video.play(); } catch(e){ recoverPlayback(e, false); return; }
-    if (p && p.catch) p.catch(function(err){ recoverPlayback(err, false); });
+    try { p = video.play(); } catch(e){ recoverPlayback(e, 0); return; }
+    if (p && p.catch) p.catch(function(err){ recoverPlayback(err, 0); });
   }
 
+  var playRetryTimer = null;
   function recoverPlayback(err, retried){
     if (!S.file) return;
-    if ((err && err.name === 'AbortError') && !retried){
-      setTimeout(function(){
-        if (!S.file) return;
-        var p2 = null;
-        try { p2 = video.play(); } catch(e2){ reconnectSource(e2); return; }
-        if (p2 && p2.catch) p2.catch(function(e2){ reconnectSource(e2); });
-      }, 150);
+    if (err && err.name === 'AbortError' && (retried || 0) < 2){
+      retryPlayQuietly(retried || 0);
       return;
     }
     reconnectSource(err);
+  }
+
+  /* AbortError는 일시정지·탐색과 play()가 겹칠 때 흔히 나는 신호다.
+     바로 오류 토스트를 띄우지 않고, canplay(또는 200ms) 뒤 조용히 한 번 다시 재생한다. */
+  function retryPlayQuietly(n){
+    clearTimeout(playRetryTimer);
+    var done = false;
+    var atFile = S.file;
+    var fire = function(){
+      if (done) return;
+      done = true;
+      clearTimeout(playRetryTimer);
+      try { video.removeEventListener('canplay', fire); } catch(e){}
+      if (!S.file || S.file !== atFile) return;   // 그사이 다른 영상을 열었으면 재생하지 않는다
+      var p = null;
+      try { p = video.play(); } catch(e){ recoverPlayback(e, n + 1); return; }
+      if (p && p.catch) p.catch(function(e2){ recoverPlayback(e2, n + 1); });
+    };
+    try { video.addEventListener('canplay', fire, { once: true }); } catch(e){}
+    playRetryTimer = setTimeout(fire, 200);
   }
 
   // 기기 저장본(있으면) 또는 현재 파일로 소스를 1회 새로 연결하고, 보던 지점에서 다시 재생
@@ -1599,7 +1682,9 @@
     S.reconnectCount = (S.reconnectCount || 0) + 1;
     idbRead().then(function(rec){
       if (!S.file) return;
-      var blob = (rec && rec.blob) ? rec.blob : S.file;
+      // 메모리 사본 우선. 저장본은 지금 영상과 이름·크기가 모두 같을 때만 쓴다.
+      // (다른 영상의 저장본으로 바뀌는 사고 방지 — 반드시 원본 파일로 되돌아간다)
+      var blob = sourceBlobFor(rec);
       var newUrl = null;
       try { newUrl = URL.createObjectURL(blob); } catch(e){ newUrl = null; }
       if (!newUrl){ toast('재생할 수 없습니다. (' + failName + ')'); return; }
@@ -1686,14 +1771,20 @@
     stallReconnect();
   }
 
-  /* 다시 연결할 영상 주소. 원본 파일(content://)이 안 열리면 기기 저장본을 쓴다. */
+  /* 다시 연결할 영상 주소. 메모리 사본 → 원본 파일(content://) → 지금 영상과 일치하는 저장본 순.
+     메모리 사본이 있으면 원본 스트림을 다시 열지 않는다. */
   function freshVideoUrl(){
     return new Promise(function(resolve){
+      var blob = S.memBlob || null;
       var url = null;
+      if (blob){ try { url = URL.createObjectURL(blob); } catch(e){ url = null; } }
+      if (url){ resolve(url); return; }
       try { url = URL.createObjectURL(S.file); } catch(e){ url = null; }
       if (url){ resolve(url); return; }
       idbRead().then(function(rec){
-        if (rec && rec.blob){ try { resolve(URL.createObjectURL(rec.blob)); return; } catch(e){} }
+        if (recMatchesCurrent(rec)){
+          try { resolve(URL.createObjectURL(rec.blob)); return; } catch(e){}
+        }
         resolve(null);
       }).catch(function(){ resolve(null); });
     });
