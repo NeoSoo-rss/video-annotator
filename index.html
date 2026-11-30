@@ -49,6 +49,11 @@
   .pill{border:1px solid var(--line2); background:var(--panel2); border-radius:999px; padding:2px 9px; font-size:12px; font-variant-numeric:tabular-nums; white-space:nowrap}
   .pill.save{color:var(--ok); border-color:rgba(56,211,159,.35); background:rgba(56,211,159,.08)}
   .head-actions{display:flex; gap:8px; margin-left:auto}
+  /* 좁은 화면용 짧은 이름 — 넓은 화면에서는 긴 이름만 보인다 */
+  .head-actions .rs{display:none}
+  /* 초기화: 다른 버튼과 눈에 띄게 구분되는 주황 테두리 (실수 방지는 확인 창이 맡는다) */
+  .head-actions .btn.reset{color:#ffc7a4; border-color:rgba(242,98,20,.42); background:rgba(242,98,20,.10)}
+  .head-actions .btn.reset:hover{background:rgba(242,98,20,.2); border-color:rgba(242,98,20,.62)}
 
   .btn{
     display:inline-flex; align-items:center; justify-content:center; gap:7px;
@@ -380,7 +385,13 @@
     .fileinfo{flex:1 1 60px; font-size:12px}
     .fileinfo .nm{max-width:28vw; font-size:13px}
     .head-actions{gap:6px}
-    .head-actions .btn{height:36px; padding:0 10px; font-size:13px}
+    .head-actions .btn{height:36px; padding:0 9px; font-size:12.5px}
+    /* 「초기화」까지 세 버튼이 한 줄에 다 들어가도록: 상단 상징은 점만 남기고(가로 모드와 같음),
+       주소창·홈 화면 이름이 이미 앱 이름을 보여 준다 */
+    .brand .txt{display:none}
+    .brand{gap:0}
+    .fileinfo .nm{max-width:24vw}
+    .pill{padding:2px 7px; font-size:11px}
     .stage{
       position:sticky; top:0; z-index:30;
       margin:0; padding:6px 0 4px; gap:5px;
@@ -680,6 +691,9 @@
     .brand .dot{width:8px;height:8px}
   }
   @media (max-width:380px){
+    /* 320px대 폰: 영상 이름 자리를 남겨 주려고 「영상 열기」→「열기」로 짧게 */
+    #btnOpenTop .rl{display:none}
+    #btnOpenTop .rs{display:inline}
     /* 좁은 폰에서도 재생 버튼 줄이 한 줄에 들어가게 (전체화면 버튼이 따로 떨어지지 않도록) */
     .controls{gap:4px}
     .ctrl{height:46px; padding:0 6px; font-size:13px}
@@ -697,8 +711,9 @@
       <span class="pill save" id="saveState" hidden>자동 저장</span>
     </div>
     <div class="head-actions">
+      <button class="btn reset" id="btnResetTop" type="button" title="영상·주석·재생 위치를 모두 비우고 새로 시작" aria-label="초기화 — 영상과 주석을 모두 비우고 새로 시작"><span class="rl">↻ 초기화</span><span class="rs" aria-hidden="true">↻</span></button>
       <button class="btn" id="btnFsTop" type="button" title="전체 화면" aria-label="전체 화면" aria-pressed="false">⛶ 전체</button>
-      <button class="btn primary" id="btnOpenTop">📂 영상 열기</button>
+      <button class="btn primary" id="btnOpenTop">📂 <span class="rl">영상 열기</span><span class="rs">열기</span></button>
     </div>
   </header>
 
@@ -2634,6 +2649,119 @@
     }
   }
 
+  /* ---------------- 초기화 (새 영상 시작) -------------
+     「초기화」는 이 기기에 쌓인 영상 사본(IndexedDB)·메모리 Blob(objectURL 포함)·
+     재생 위치·주석 목록을 모두 비우고, 처음 화면 그대로 돌린다.
+     비운 뒤에는 바로 파일 선택 창을 이어서 열어 원터치로 새 영상을 시작하게 하고,
+     confirm 뒤에 파일 창이 막히는 모바일 브라우저를 위해 첫 화면의 큰 버튼도 남긴다. */
+  function wipeLocalState(){
+    // 재생 위치·주석은 localStorage(PREFIX), 영상 사본은 IndexedDB에 있다.
+    // 이 기기의 vra1:: 값은 모두 지우되, 찍기 습관(quickPause)만 남긴다.
+    if (!storageOK) return;
+    try {
+      var keep = PREFIX + 'quickPause';
+      var drop = [];
+      for (var i = 0; i < localStorage.length; i++){
+        var k = localStorage.key(i);
+        if (k && k.indexOf(PREFIX) === 0 && k !== keep) drop.push(k);
+      }
+      for (var j = 0; j < drop.length; j++){ try { localStorage.removeItem(drop[j]); } catch(e){} }
+    } catch(e){}
+  }
+
+  function resetAll(){
+    // 1) 진행 중인 비동기 작업을 모두 무효화한다 (늦게 도착한 메타데이터·오류·메모리 사본이
+    //    새 화면을 더럽히지 않도록 세대를 올리고 읽기를 중단)
+    S.loadSeq = (S.loadSeq || 0) + 1;
+    S.memSeq = (S.memSeq || 0) + 1;
+    if (S.memAbort){ try { S.memAbort(); } catch(e){} }
+    S.memAbort = null;
+    S.memBlob = null;
+    S.memPending = false;
+    clearTimeout(playRetryTimer);
+    clearTimeout(posSaveTimer);
+    stopCacheArm();
+    // 2) 작성기·시트를 먼저 잘라 두고 영상과 리스너를 떼어낸다
+    S.editing = null;
+    resetComposerUI();
+    try { video.pause(); } catch(e){}
+    detachVideo();
+    try { video.removeAttribute('src'); video.load(); } catch(e){}
+    var oldUrl = S.objectUrl;
+    S.objectUrl = null;
+    // Android Chrome은 아직 물고 있는 objectURL을 곧바로 revoke하면 늦은 aborted 오류를 던진다
+    if (oldUrl) setTimeout(function(){ try { URL.revokeObjectURL(oldUrl); } catch(e){} }, 1500);
+    // 3) 상태 비우기 (영상·주석·위치·세대·자동복구 카운터)
+    S.file = null;
+    S.key = null;
+    S.duration = 0;
+    S.anns = [];
+    S.lastStamp = null;
+    S.pendingPos = 0;
+    S.fromCache = false;
+    S.cachedInitial = false;
+    S.retryCount = 0;
+    S.reconnectCount = 0;
+    S.stallT = -1; S.stallSince = 0; S.stallNudged = false; S.stallBusy = false;
+    S.stallCount = 0; S.stallWindowAt = 0; S.stallGaveUp = false;
+    S.switching = false;
+    wipeLocalState();
+    // 4) 기기에 저장해 둔 영상 사본도 지운다 (다음에 창을 열어도 복원되지 않게)
+    cacheState = 'unknown';
+    idbWrite(function(st){ st.clear(); }).then(function(){
+      if (btnForget) btnForget.hidden = true;
+    });
+    // 5) 화면을 처음 상태로
+    elFileName.textContent = '영상 없음';
+    elFileName.title = '';
+    elFileDur.hidden = true;
+    elFileDur.textContent = '--:--.-';
+    elSaveState.hidden = true;
+    elSaveState.textContent = '자동 저장';
+    document.title = '영상 타임코드 주석기';
+    resetTimerUI();
+    setPlayUI(false);
+    try { video.playbackRate = 1; } catch(e){}
+    setRateUI(1);
+    emptyState.hidden = false;
+    dropZone.classList.add('is-empty');
+    dropZone.classList.remove('has-video');
+    hideToast();
+    render();
+    updateEnabled();
+  }
+
+  // 「초기화」: 주석이 1건 이상 남았을 때만 확인 창을 띄운다 (0건이면 바로 비우고 파일 선택)
+  function startFresh(){
+    var n = S.anns.length;
+    if (n > 0 && !confirm('기존 주석 ' + n + '건과 영상을 모두 지우고 새로 시작할까요?')) return false;
+    resetAll();
+    // 비우기 완료 → 바로 파일 선택 창. (confirm을 거치면 사용자 제스처가 끊겨 파일 창이
+    // 막히는 모바일 브라우저도 있어, 토스트의 「영상 선택」 버튼과 첫 화면의 큰 버튼도 함께 둔다)
+    try { resetFileInput(); fileInput.click(); } catch(e){}
+    toast('초기화했습니다. 새 영상을 선택해 주세요.', '영상 선택', function(){ resetFileInput(); fileInput.click(); }, 7000);
+    return true;
+  }
+
+  // 다른 영상을 열기 전: 남은 주석이 있고 파일이 다르면 비울지 먼저 묻는다 (주석이 섞이는 사고 방지)
+  function confirmSwitchTo(f){
+    var n = S.anns.length;
+    if (!n || !S.file || !f) return true;
+    if (S.file.name === f.name && (S.file.size || 0) === (f.size || 0)) return true;   // 같은 영상은 그대로
+    return confirm('기존 주석 ' + n + '건이 남아 있습니다. 비우고 새 영상으로 시작할까요?');
+  }
+
+  function openRequestedFile(f){
+    if (!f) return;
+    if (!confirmSwitchTo(f)){
+      // 고르던 파일을 그대로 두되, 같은 파일을 다시 고를 때도 change가 확실히 발동하도록 비워 둔다
+      try { fileInput.value = ''; } catch(e){}
+      toast('기존 영상과 주석을 그대로 두었습니다', null, null, 2800);
+      return;
+    }
+    openFile(f);
+  }
+
   /* ---------------- events ---------------- */
   // 파일 선택 창을 열기 직전에만 input 값을 비운다.
   // change 핸들러 끝에서 곧바로 value를 비우면 Android Chrome의 content:// File 핸들이
@@ -2644,8 +2772,9 @@
   }
   $('#btnOpenTop').addEventListener('click', function(){ resetFileInput(); fileInput.click(); });
   $('#btnOpenEmpty').addEventListener('click', function(){ resetFileInput(); fileInput.click(); });
+  $('#btnResetTop').addEventListener('click', startFresh);
   fileInput.addEventListener('change', function(){
-    if (fileInput.files && fileInput.files[0]) openFile(fileInput.files[0]);
+    if (fileInput.files && fileInput.files[0]) openRequestedFile(fileInput.files[0]);
   });
 
   // drag & drop
@@ -2668,7 +2797,7 @@
     e.preventDefault();
     dropZone.classList.remove('dragover');
     var f = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
-    if (f) openFile(f);
+    if (f) openRequestedFile(f);
   });
 
   video.addEventListener('play', function(){ setPlayUI(true); loop(); });  video.addEventListener('pause', function(){ setPlayUI(false); updateTimeUI(); cachePosSoon(); cacheVideoOnce(false); });
