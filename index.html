@@ -1053,7 +1053,14 @@
     listeners: null,     // 현재 영상에 붙인 active 리스너 [이벤트, 함수] 목록
     cachedInitial: false,// 이번 영상의 최초 기기 저장을 이미 시작했는지
     retryCount: 0,       // 오류 자동 재시도 횟수 (Android 디코더 1회성 오류 대응)
-    reconnectCount: 0    // 재생 실패 시 자동 소스 재연결 횟수 (영상마다 한 번)
+    reconnectCount: 0,   // 재생 실패 시 자동 소스 재연결 횟수 (영상마다 한 번)
+    stallT: -1,          // 멈춤 감시: 마지막으로 본 재생 위치
+    stallSince: 0,       // 그 위치가 멈춰 있기 시작한 시각
+    stallNudged: false,  // 1차 미세 점프를 이미 했는지
+    stallBusy: false,    // 멈춤 복구로 소스를 다시 연결하는 중인지
+    stallCount: 0,       // 30초 창의 복구 횟수(무한 반복 방지)
+    stallWindowAt: 0,
+    stallGaveUp: false
   };
 
   /* ---------------- utils ---------------- */
@@ -1239,8 +1246,56 @@
     }).catch(function(){ return null; });
   }
 
-  function cacheVideo(pos){
+  /* 재생 위치는 가벼운 localStorage에만 남긴다.
+     영상 파일(Blob)을 위치 저장 때마다 IndexedDB에 다시 put하면, 안드로이드 content:// 원본을
+     통째로 다시 읽느라 재생이 몇 초씩 멈춘다(5~6초 지점 멈춤의 원인).
+     그래서 파일은 영상 하나당 최초 1회만, 되도록 버퍼가 잔 뒤·재생이 멎은 틈에 저장한다. */
+  var POS_KEY = PREFIX + 'pos::';
+  function posKeyFor(f){
+    var k = ((f && f.name) || 'video') + '::' + ((f && f.size) || 0);
+    return POS_KEY + encodeURIComponent(k);
+  }
+  function savePos(pos){
+    if (!S.file || !storageOK) return;
+    try { localStorage.setItem(posKeyFor(S.file), String(Math.max(0, pos || 0))); } catch(e){}
+  }
+  function readPos(f){
+    if (!f || !storageOK) return 0;
+    try {
+      var v = parseFloat(localStorage.getItem(posKeyFor(f)));
+      return isFinite(v) && v > 0 ? v : 0;
+    } catch(e){ return 0; }
+  }
+
+  var posSaveTimer = null;
+  function cachePosSoon(){
     if (!S.file) return;
+    clearTimeout(posSaveTimer);
+    posSaveTimer = setTimeout(function(){ savePos(video.currentTime || 0); }, 400);
+  }
+
+  function bufferedAhead(){
+    try {
+      if (!video.buffered || !video.buffered.length) return 0;
+      var t = video.currentTime || 0;
+      for (var i = 0; i < video.buffered.length; i++){
+        if (video.buffered.start(i) <= t + 0.3 && t <= video.buffered.end(i) + 0.3) return video.buffered.end(i) - t;
+      }
+    } catch(e){}
+    return 0;
+  }
+
+  /* 영상 파일을 이 기기에 1회 저장(이전 저장본은 먼저 비은 뒤).
+     재생 중에는 미리 받아둔 버퍼가 넉넉할 때만 건드려 재생이 끊길 여지를 남기지 않는다.
+     저장이 막혀도(용량·사생활 보호 모드) 조용히 넘어간다. */
+  function cacheVideoOnce(force){
+    if (!S.file || S.fromCache || S.cachedInitial || cacheState === 'fail') return;
+    if (S.switching) return;   // 재연결 중에는 원본을 읽지 않는다
+    if (!video.videoWidth || video.readyState < 2) return;
+    var playing = !video.paused && !video.ended;
+    if (!force && playing && bufferedAhead() < 8) return;
+    S.cachedInitial = true;
+    stopCacheArm();
     var file = S.file;
     var rec = {
       v: 1,
@@ -1249,22 +1304,32 @@
       lastModified: file.lastModified || Date.now(),
       size: file.size || 0,
       blob: file,
-      pos: Math.max(0, pos || 0),
+      pos: readPos(file),   // 예전 저장본과 호환용(위치는 localStorage가 우선)
       savedAt: Date.now()
     };
-    // 이전 저장본을 먼저 비우고 새로 저장해 용량이 쌓이지 않게 한다 (크기와 상관없이 항상 저장 시도 — 창을 닫았다 열어도 영상이 그대로 복원되도록)
-    // 저장이 막혀도(용량·사생활 보호 모드) 조용히 넘어간다 — 화면을 가리는 경고는 띄우지 않는다
     idbWrite(function(st){ st.clear(); st.put(rec, IDB_KEY); }).then(function(ok){
       cacheState = ok ? 'ok' : 'fail';
       if (btnForget) btnForget.hidden = !ok;
+      if (!ok) S.cachedInitial = false;   // 다음 일시정지·종료 때 한 번 더 시도
     });
   }
 
-  var posSaveTimer = null;
-  function cachePosSoon(){
-    if (!S.file || S.switching || cacheState === 'fail') return;
-    clearTimeout(posSaveTimer);
-    posSaveTimer = setTimeout(function(){ cacheVideo(video.currentTime || 0); }, 1200);
+  /* 최초 저장은 <video>가 충분히 버퍼를 읽은 뒤(>=1.5초, canplaythrough)로 미룬다. */
+  var cacheArmTimer = null;
+  function stopCacheArm(){
+    if (cacheArmTimer){ clearInterval(cacheArmTimer); cacheArmTimer = null; }
+  }
+  function scheduleInitialCache(){
+    if (!S.file || S.fromCache || S.cachedInitial || cacheArmTimer || cacheState === 'fail') return;
+    var startedAt = nowMs();
+    cacheArmTimer = setInterval(function(){
+      if (!S.file || S.fromCache || S.cachedInitial || cacheState === 'fail'){ stopCacheArm(); return; }
+      var waited = nowMs() - startedAt;
+      if (waited < 1500) return;                            // 열자마자 재생을 누르는 경합을 피한다
+      if (video.readyState < 3 && waited < 12000) return;   // 버퍼가 모일 때까지(최대 12초)
+      cacheVideoOnce(false);
+      if (S.cachedInitial || waited > 30000) stopCacheArm();
+    }, 500);
   }
 
   function restoreCachedVideo(){
@@ -1283,7 +1348,8 @@
       if (!f) return;
       if (btnForget) btnForget.hidden = false;
       cacheState = 'ok';
-      openFile(f, { restPos: rec.pos || 0, fromCache: true });
+      // 위치는 localStorage가 우선, 없으면 예전 저장본의 pos로
+      openFile(f, { restPos: readPos(f) || rec.pos || 0, fromCache: true });
     });
   }
 
@@ -1316,7 +1382,11 @@
     S.objectUrl = URL.createObjectURL(f);
     S.file = f;
     S.fromCache = !!opts.fromCache;
-    S.cachedInitial = false;   // 이번 영상의 기기 저장은 afterMeta에서 한 번만
+    S.cachedInitial = !!opts.fromCache;   // 이번 영상의 기기 저장은 1회만(복원본은 이미 저장됨)
+    stopCacheArm();
+    S.stallT = -1;
+    S.stallNudged = false;
+    S.stallBusy = false;
     S.retryCount = 0;          // 오류 자동 재시도 횟수 (한 번만)
     S.reconnectCount = 0;      // 재생 실패 자동 소스 재연결 횟수 (영상마다 한 번)
     S.pendingPos = opts.restPos || 0;
@@ -1456,12 +1526,9 @@
     if (S.key) restore();
     updateEnabled();
     renderMarks();
-    // <video>가 메타데이터를 다 읽은 뒤에 기기 저장을 시작한다
+    // <video>가 메타데이터를 다 읽은 뒤, 버퍼가 잔 다음에 기기 저장을 1회 시작한다
     // (Android content:// File 스트림을 <video>와 IndexedDB가 동시에 읽는 경합 방지)
-    if (!S.fromCache && !S.cachedInitial){
-      S.cachedInitial = true;
-      cacheVideo(0);
-    }
+    if (!S.fromCache) scheduleInitialCache();
   }
 
   function updateEnabled(){
@@ -1571,6 +1638,128 @@
       video.addEventListener('error', onErrR, { once: true });
       video.src = newUrl;
       try { video.load(); } catch(e){ fail(failName); }
+    });
+  }
+
+  /* ---------------- 재생 멈춤(Stall) 자동 감지 · 복구 ----------------
+     안드로이드 크롬에서 content:// 파일을 읽는 중 재생이 몇 초간 멈추는 경우가 있다.
+     재생 중 currentTime이 0.5초 이상 그대로면 ① 0.01초 미세 점프로 밀어 보고,
+     그래도 0.5초 더 멈춰 있으면 같은 위치에서 영상을 다시 연결해 이어서 재생한다.
+     (30초에 4회까지 — 무한 루프 방지. 오류 경로의 reconnectSource와는 별도 예산) */
+  var STALL_MS = 500;
+
+  function nowMs(){ return (window.performance && performance.now) ? performance.now() : Date.now(); }
+
+  function playingNow(){
+    return !!S.file && !video.paused && !video.ended && !S.dragging && !S.switching;
+  }
+
+  function nudgePlayback(){
+    try {
+      var d = S.duration || video.duration || 0;
+      var t = (video.currentTime || 0) + 0.01;
+      if (d) t = Math.min(t, Math.max(0, d - 0.02));
+      video.currentTime = t;
+      playWithRecovery();
+    } catch(e){}
+  }
+
+  function stallWatch(){
+    if (!playingNow()){ S.stallT = -1; S.stallNudged = false; return; }
+    var t = video.currentTime || 0;
+    var now = nowMs();
+    if (S.stallT < 0 || Math.abs(t - S.stallT) > 0.001){
+      S.stallT = t; S.stallSince = now; S.stallNudged = false;
+      return;
+    }
+    if (now - S.stallSince < STALL_MS) return;
+    if (!S.stallNudged){
+      // 1차: 제자리에서 0.01초만 밀고 다시 재생
+      S.stallNudged = true;
+      S.stallSince = now;
+      nudgePlayback();
+      return;
+    }
+    // 2차: 0.5초 더 멈춰 있으면 소스를 다시 연결해 이어서 재생
+    S.stallNudged = false;
+    S.stallT = -1;
+    stallReconnect();
+  }
+
+  /* 다시 연결할 영상 주소. 원본 파일(content://)이 안 열리면 기기 저장본을 쓴다. */
+  function freshVideoUrl(){
+    return new Promise(function(resolve){
+      var url = null;
+      try { url = URL.createObjectURL(S.file); } catch(e){ url = null; }
+      if (url){ resolve(url); return; }
+      idbRead().then(function(rec){
+        if (rec && rec.blob){ try { resolve(URL.createObjectURL(rec.blob)); return; } catch(e){} }
+        resolve(null);
+      }).catch(function(){ resolve(null); });
+    });
+  }
+
+  // 멈춤 복구: 보던 지점을 기억한 채 영상을 새로 연결하고 바로 재생 (조용히, 반복 가능)
+  function stallReconnect(){
+    if (!S.file || S.stallBusy || S.switching) return;
+    var now = nowMs();
+    if (!S.stallWindowAt || now - S.stallWindowAt > 30000){ S.stallCount = 0; S.stallWindowAt = now; }
+    if (S.stallCount >= 4){
+      if (!S.stallGaveUp){
+        S.stallGaveUp = true;
+        toast('재생이 계속 멈춰 자동 복구를 잠시 멈췄습니다. ▶를 다시 눌러 주세요.', null, null, 4200);
+      }
+      return;
+    }
+    S.stallCount++;
+    S.stallGaveUp = false;
+    S.stallBusy = true;
+    S.switching = true;
+    var wasPlaying = !video.paused && !video.ended;
+    var pos = video.currentTime || 0;
+    var prevUrl = S.objectUrl;
+    // 새 로드 세대: 이전 로드의 늦은 error/metadata는 이번 영상과 무관하므로 무시
+    S.loadSeq = (S.loadSeq || 0) + 1;
+    try { video.pause(); } catch(e){}
+
+    freshVideoUrl().then(function(url){
+      if (!url){ S.stallBusy = false; S.switching = false; return; }
+      var done = false;
+      var guard = null;
+      var finish = function(ok){
+        if (done) return;
+        done = true;
+        if (guard) clearTimeout(guard);
+        video.removeEventListener('loadedmetadata', onReady);
+        video.removeEventListener('error', onFail);
+        if (ok){
+          S.objectUrl = url;
+          // 이전 URL은 곧바로 회수하지 않는다 (Android가 늦게 aborted error를 던진다)
+          if (prevUrl && prevUrl !== url) setTimeout(function(){ try { URL.revokeObjectURL(prevUrl); } catch(e){} }, 3000);
+          S.stallT = -1; S.stallNudged = false;
+        } else {
+          // 실패하면 원래 소스로 돌아가 둔다 (다음 감시에서 다시 시도)
+          try { URL.revokeObjectURL(url); } catch(e){}
+          try { if (prevUrl){ video.src = prevUrl; video.load(); } } catch(e){}
+          if (wasPlaying){ try { video.currentTime = pos; } catch(e){} playWithRecovery(); }
+        }
+        S.stallBusy = false;
+        S.switching = false;
+        updateTimeUI();
+      };
+      var onReady = function(){
+        var d = S.duration || video.duration || 0;
+        try { video.currentTime = clamp(pos, 0, d ? Math.max(0, d - 0.05) : pos); } catch(e){}
+        if (wasPlaying) playWithRecovery();
+        finish(true);
+      };
+      var onFail = function(){ finish(false); };
+      guard = setTimeout(function(){ finish(false); }, 6000);
+      // 다음 영상 전환 때 detachVideo가 함께 떼도록 목록에 올린다
+      S.listeners = (S.listeners || []).concat([['loadedmetadata', onReady], ['error', onFail]]);
+      video.addEventListener('loadedmetadata', onReady, { once: true });
+      video.addEventListener('error', onFail, { once: true });
+      try { video.src = url; video.load(); } catch(e){ finish(false); }
     });
   }
 
@@ -2298,9 +2487,16 @@
     if (f) openFile(f);
   });
 
-  video.addEventListener('play', function(){ setPlayUI(true); loop(); });  video.addEventListener('pause', function(){ setPlayUI(false); updateTimeUI(); cachePosSoon(); });
+  video.addEventListener('play', function(){ setPlayUI(true); loop(); });  video.addEventListener('pause', function(){ setPlayUI(false); updateTimeUI(); cachePosSoon(); cacheVideoOnce(false); });
   video.addEventListener('timeupdate', updateTimeUI);
   video.addEventListener('seeked', function(){ cachePosSoon(); });
+  ['waiting','stalled'].forEach(function(ev){
+    video.addEventListener(ev, function(){
+      if (!playingNow() || S.stallT >= 0) return;   // 이미 감시 중이면 시계를 되돌리지 않는다
+      S.stallT = video.currentTime || 0;
+      S.stallSince = nowMs();
+    });
+  });
   video.addEventListener('durationchange', function(){
     if (isFinite(video.duration) && video.duration > 0){
       S.duration = video.duration;
@@ -2655,11 +2851,21 @@
 
   // page unload guard with unsaved notes (localStorage covers refresh, so no blocking dialog)
   window.addEventListener('beforeunload', function(){ if (S.file) persist(); });
-  // 창·탭을 닫거나 백그라운드로 보낼 때 보던 지점까지 기기에 남긴다
-  window.addEventListener('pagehide', function(){ if (S.file && cacheState !== 'fail') cacheVideo(video.currentTime || 0); });
-  document.addEventListener('visibilitychange', function(){
-    if (document.visibilityState === 'hidden' && S.file && cacheState !== 'fail') cacheVideo(video.currentTime || 0);
+  // 창·탭을 닫거나 백그라운드로 보낼 때 보던 지점을 기기에 남긴다
+  // (위치는 localStorage에 항상·가볍게, 영상 파일은 아직 저장 전이면 여기서 1회)
+  window.addEventListener('pagehide', function(){
+    if (!S.file) return;
+    savePos(video.currentTime || 0);
+    cacheVideoOnce(true);
   });
+  document.addEventListener('visibilitychange', function(){
+    if (document.visibilityState !== 'hidden' || !S.file) return;
+    savePos(video.currentTime || 0);
+    cacheVideoOnce(false);
+  });
+
+  // 재생 중 0.5초 이상 멈춤을 200ms마다 감시해 자동 복구
+  setInterval(stallWatch, 200);
 
   /* ---------------- init ---------------- */
   buildChips();
