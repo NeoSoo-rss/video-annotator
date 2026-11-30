@@ -117,6 +117,24 @@ main{padding:14px 12px 0; max-width:720px; margin:0 auto;}
   -webkit-overflow-scrolling:touch;
 }
 .preview .scrollnote{font-size:11.5px; color:#8792a2; text-align:right; margin:-6px 0 8px;}
+/* 미리보기 전용 모양 — 클립보드에 넣는 HTML은 노션과 같이 스타일 없는 순수 태그이므로
+   보기 좋게 만드는 스타일은 페이지 CSS인 여기서만 준다. */
+.preview p{margin:0 0 12px; font-size:16px; line-height:1.75; color:#222;}
+.preview h2{margin:22px 0 10px; font-size:21px; font-weight:800; line-height:1.4; color:#111;}
+.preview h3{margin:20px 0 9px; font-size:19px; font-weight:800; line-height:1.4; color:#111;}
+.preview h4{margin:18px 0 8px; font-size:17px; font-weight:800; line-height:1.45; color:#111;}
+.preview ul{margin:0 0 12px; padding-left:22px; list-style-type:disc;}
+.preview ol{margin:0 0 12px; padding-left:24px; list-style-type:decimal;}
+.preview li{margin:0 0 6px; font-size:16px; line-height:1.7; color:#222;}
+.preview blockquote{margin:14px 0; padding:10px 14px; border-left:4px solid #b9cfe8; background:#f5f8fc; color:#2b3440;}
+.preview blockquote p{margin:0; font-size:15.5px;}
+.preview table{border-collapse:collapse; width:100%; margin:14px 0; font-size:15px; color:#222;}
+.preview th{border:1px solid #cfd6dd; background:#eef2f7; padding:8px 10px; font-weight:700; text-align:left;}
+.preview td{border:1px solid #cfd6dd; padding:8px 10px; text-align:left; vertical-align:top;}
+.preview pre{margin:0 0 12px; padding:12px; background:#f7f9fb; border:1px solid #e3e7ec; border-radius:10px; font-family:ui-monospace,Menlo,Consolas,monospace; font-size:13.5px; line-height:1.6; white-space:pre-wrap;}
+.preview code{background:#f2f4f7; border-radius:4px; padding:1px 5px; font-family:ui-monospace,Menlo,Consolas,monospace; font-size:.94em;}
+.preview a{color:#1264c4; text-decoration:underline;}
+.preview hr{border:0; border-top:1px solid #e3e6ea; margin:22px 0;}
 pre.raw{
   margin:0 0 10px; padding:11px 12px; border-radius:12px; background:#f7f9fb;
   border:1px solid var(--line); font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
@@ -265,26 +283,18 @@ function cleanTitle(s) {
   return t;
 }
 
-/* ---------- 마크다운 → HTML (네이버 스마트에디터용 인라인 스타일) ---------- */
-const ST = {
-  p: "margin:0 0 12px;font-size:16px;line-height:1.75;color:#222;",
-  h2: "margin:22px 0 10px;font-size:21px;font-weight:800;line-height:1.4;color:#111;",
-  h3: "margin:22px 0 9px;font-size:19px;font-weight:800;line-height:1.4;color:#111;",
-  h4: "margin:18px 0 8px;font-size:17px;font-weight:800;line-height:1.45;color:#111;",
-  ul: "margin:0 0 12px;padding-left:22px;font-size:16px;line-height:1.75;color:#222;list-style-type:disc;list-style-position:outside;",
-  ol: "margin:0 0 12px;padding-left:24px;font-size:16px;line-height:1.75;color:#222;list-style-type:decimal;list-style-position:outside;",
-  li: "margin:0 0 6px;",
-  hr: "border:0;border-top:1px solid #e3e6ea;margin:22px 0;",
-  bq: "margin:14px 0;padding:10px 14px;border-left:4px solid #b9cfe8;background:#f5f8fc;color:#2b3440;font-size:15.5px;line-height:1.7;",
-  table: "border-collapse:collapse;width:100%;margin:14px 0;font-size:15px;color:#222;border:1px solid #cfd6dd;",
-  /* 네이버 스마트에디터 ONE은 <thead>/<th>를 표로 인정하지 않는 경우가 있어 머리행도 <td>로 낸다 */
-  th: "border:1px solid #cfd6dd;background:#eef2f7;padding:8px 10px;font-weight:700;text-align:center;",
-  td: "border:1px solid #cfd6dd;padding:8px 10px;",
-  code: "background:#f2f4f7;border-radius:4px;padding:1px 5px;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:.94em;",
-  a: "color:#1264c4;text-decoration:underline;",
-  pre: "margin:0 0 12px;padding:12px;background:#f7f9fb;border:1px solid #e3e7ec;border-radius:10px;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:13.5px;line-height:1.6;white-space:pre-wrap;",
-  bullet: "margin:0 0 7px 0;padding-left:0;font-size:16px;line-height:1.7;color:#222;"
-};
+/* ---------- 마크다운 → HTML ----------
+   노션(Notion)이 표·문단을 클립보드에 넣는 형식과 똑같이 만든다.
+   2026-11-30 실측(승수 님 노션 원고 페이지 전체 선택 → Ctrl+C, copy 이벤트의
+   clipboardData.getData('text/html') 원문):
+     <table><thead><tr><th>…</th></tr></thead><tbody><tr><td>…</td></tr></tbody></table>
+     <p>…</p> <h2>…</h2> <h3>…</h3> <ul><li>…</li></ul> <blockquote><p>…</p></blockquote>
+     <pre><code>…</code></pre> <strong>…</strong> <a href="…">…</a>
+   — 표에 border/cellspacing/cellpadding 같은 속성도, 인라인 style도, <colgroup>도,
+     <!DOCTYPE>/<html>/<head> 래퍼도 없다. 스타일 없는 시맨틱 태그 조각 하나뿐이다.
+   이 형태가 네이버 스마트에디터 ONE에서 표로 그대로 붙는 것이 확인된 형식이므로
+   클립보드에는 이 HTML을 스타일 없이 그대로 넣는다.
+   화면에 보이는 미리보기 모양은 페이지 CSS(.preview …)가 따로 담당한다. */
 
 /* 이미 굵게 처리된 조각에서 바깥 <strong>만 벗겨 이중 중첩을 막는다 */
 function stripStrong(v) {
@@ -293,9 +303,9 @@ function stripStrong(v) {
 
 function inlineMd(s) {
   let t = esc(s);
-  t = t.replace(/`([^`]+)`/g, `<code style="${ST.code}">$1</code>`);
-  t = t.replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, `<a href="$2" style="${ST.a}">$1</a>`);
-  t = t.replace(/\*\*([^*]+)\*\*/g, `<strong style="font-weight:700">$1</strong>`);
+  t = t.replace(/`([^`]+)`/g, "<code>$1</code>");
+  t = t.replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, '<a href="$2">$1</a>');
+  t = t.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
   t = t.replace(/(^|[^*])\*([^*\n]+)\*(?!\*)/g, "$1<em>$2</em>");
   return t;
 }
@@ -327,7 +337,7 @@ function mdToHtml(md) {
       i++;
       while (i < lines.length && !/^\s*```/.test(lines[i])) { buf.push(lines[i]); i++; }
       i++;
-      out.push(`<pre style="${ST.pre}">${esc(buf.join("\n"))}</pre>`);
+      out.push(`<pre><code>${esc(buf.join("\n"))}</code></pre>`);
       continue;
     }
 
@@ -337,35 +347,32 @@ function mdToHtml(md) {
       i += 2;
       const rows = [];
       while (i < lines.length && /^\s*\|/.test(lines[i])) { rows.push(splitRow(lines[i])); i++; }
-      /* 스마트에디터 ONE 호환: border/cellspacing/cellpadding 속성 + thead·th 없는 tbody 표 */
+      /* 노션과 동일: 속성·인라인 스타일 없는 <table><thead><th><tbody><td> */
       const cols = Math.max(head.length, ...rows.map((r) => r.length));
-      let html = `<table border="1" cellspacing="0" cellpadding="8" style="${ST.table}"><tbody>`;
-      html += `<tr>`;
+      let html = "<table><thead><tr>";
       for (let ci = 0; ci < cols; ci++) {
-        const v = ci < head.length ? inlineMd(head[ci]) : "";
-        html += `<td style="${ST.th}">${v ? `<strong>${stripStrong(v)}</strong>` : ""}</td>`;
+        html += `<th>${ci < head.length ? stripStrong(inlineMd(head[ci])) : ""}</th>`;
       }
-      html += `</tr>`;
+      html += "</tr></thead><tbody>";
       rows.forEach((r) => {
-        html += `<tr>`;
-        for (let ci = 0; ci < cols; ci++) { html += `<td style="${ST.td}">${inlineMd(r[ci] || "")}</td>`; }
-        html += `</tr>`;
+        html += "<tr>";
+        for (let ci = 0; ci < cols; ci++) { html += `<td>${inlineMd(r[ci] || "")}</td>`; }
+        html += "</tr>";
       });
-      html += `</tbody></table>`;
+      html += "</tbody></table>";
       out.push(html);
       continue;
     }
 
     /* 구분선 */
-    if (/^\s*(---+|\*\*\*+|___+)\s*$/.test(line)) { out.push(`<hr style="${ST.hr}">`); i++; continue; }
+    if (/^\s*(---+|\*\*\*+|___+)\s*$/.test(line)) { out.push("<hr>"); i++; continue; }
 
     /* 제목 */
     const h = line.match(/^(#{1,6})\s+(.*)$/);
     if (h) {
       const lv = h[1].length;
-      const st = lv <= 2 ? ST.h2 : (lv === 3 ? ST.h3 : ST.h4);
       const tag = lv <= 2 ? "h2" : (lv === 3 ? "h3" : "h4");
-      out.push(`<${tag} style="${st}">${inlineMd(h[2])}</${tag}>`);
+      out.push(`<${tag}>${inlineMd(h[2])}</${tag}>`);
       i++;
       continue;
     }
@@ -374,7 +381,7 @@ function mdToHtml(md) {
     if (/^\s*>\s?/.test(line)) {
       const buf = [];
       while (i < lines.length && /^\s*>\s?/.test(lines[i])) { buf.push(lines[i].replace(/^\s*>\s?/, "")); i++; }
-      out.push(`<div style="${ST.bq}">${buf.map((b) => inlineMd(b)).join("<br>")}</div>`);
+      out.push(`<blockquote><p>${buf.map((b) => inlineMd(b)).join("<br>")}</p></blockquote>`);
       continue;
     }
 
@@ -384,7 +391,7 @@ function mdToHtml(md) {
       while (i < lines.length && /^\s*([-*+])\s+/.test(lines[i])) {
         items.push(lines[i].replace(/^\s*([-*+])\s+/, "")); i++;
       }
-      out.push(`<ul style="${ST.ul}">${items.map((t) => `<li style="${ST.li}">${inlineMd(t)}</li>`).join("")}</ul>`);
+      out.push(`<ul>${items.map((t) => `<li>${inlineMd(t)}</li>`).join("")}</ul>`);
       continue;
     }
     if (/^\s*\d+[.)]\s+/.test(line)) {
@@ -392,13 +399,13 @@ function mdToHtml(md) {
       while (i < lines.length && /^\s*\d+[.)]\s+/.test(lines[i])) {
         items.push(lines[i].replace(/^\s*\d+[.)]\s+/, "")); i++;
       }
-      out.push(`<ol style="${ST.ol}">${items.map((t) => `<li style="${ST.li}">${inlineMd(t)}</li>`).join("")}</ol>`);
+      out.push(`<ol>${items.map((t) => `<li>${inlineMd(t)}</li>`).join("")}</ol>`);
       continue;
     }
 
     /* 가운뎃점 불릿 (원고에서 자주 쓰는 표기) */
     if (/^\s*[·•]\s?/.test(line)) {
-      out.push(`<p style="${ST.bullet}">${inlineMd(line.trim())}</p>`);
+      out.push(`<p>${inlineMd(line.trim())}</p>`);
       i++;
       continue;
     }
@@ -413,7 +420,7 @@ function mdToHtml(md) {
       buf.push(lines[i]); i++;
     }
     if (!buf.length) { buf.push(lines[i]); i++; }
-    out.push(`<p style="${ST.p}">${buf.map((b) => inlineMd(b)).join("<br>")}</p>`);
+    out.push(`<p>${buf.map((b) => inlineMd(b)).join("<br>")}</p>`);
   }
   return out.join("\n");
 }
@@ -754,10 +761,12 @@ function copyBySelection(html, text) {
   return !!ok;
 }
 
-/* 클립보드용 완전한 HTML 문서 껍데기 — Windows/Mac 클립보드(CF_HTML)와 스마트에디터 ONE이 표를 리치 HTML로 읽는다 */
+/* 클립보드에 넣는 HTML은 노션과 같이 "조각(fragment)" 그대로다.
+   노션 복사 원문에도 <!DOCTYPE>/<html>/<head> 래퍼와 <!--StartFragment--> 마커가 없고
+   본문 태그부터 시작한다. 같은 형태로 맞춰 스마트에디터가 표를 그대로 받게 한다.
+   (CF_HTML 헤더와 조각 경계는 브라우저가 알아서 감싼다.) */
 function wrapClipboardHtml(html) {
-  return '<!DOCTYPE html><html><head><meta charset="utf-8"></head><body><!--StartFragment-->'
-    + (html || "") + '<!--EndFragment--></body></html>';
+  return html || "";
 }
 
 async function copyPlain(text) {
