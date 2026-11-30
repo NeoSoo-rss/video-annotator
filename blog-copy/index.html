@@ -735,8 +735,20 @@ function copyBySelection(html, text) {
   range.selectNodeContents(holder);
   sel.removeAllRanges();
   sel.addRange(range);
+  /* 기본 execCommand 복사는 계산된 스타일로 다시 직렬화해 표 폭을 720px 고정으로 바꾸고
+     30KB짜리 계산 스타일을 끼워 넣는다. copy 이벤트에서 우리 HTML을 그대로 넣는다. */
+  const onCopy = (e) => {
+    if (!html || !e.clipboardData) return;
+    try {
+      e.clipboardData.setData("text/html", wrapClipboardHtml(html));
+      e.clipboardData.setData("text/plain", text || holder.innerText || "");
+      e.preventDefault();
+    } catch (err) { /* 실패하면 브라우저 기본 복사로 둔다 */ }
+  };
+  document.addEventListener("copy", onCopy, true);
   let ok = false;
   try { ok = document.execCommand("copy"); } catch (e) { ok = false; }
+  document.removeEventListener("copy", onCopy, true);
   sel.removeAllRanges();
   holder.remove();
   return !!ok;
