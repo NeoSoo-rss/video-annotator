@@ -277,13 +277,19 @@ const ST = {
   hr: "border:0;border-top:1px solid #e3e6ea;margin:22px 0;",
   bq: "margin:14px 0;padding:10px 14px;border-left:4px solid #b9cfe8;background:#f5f8fc;color:#2b3440;font-size:15.5px;line-height:1.7;",
   table: "border-collapse:collapse;width:100%;margin:14px 0;font-size:15px;color:#222;border:1px solid #cfd6dd;",
-  th: "border:1px solid #cfd6dd;background:#eef2f7;padding:8px 10px;font-weight:700;text-align:center;vertical-align:middle;line-height:1.5;",
-  td: "border:1px solid #cfd6dd;padding:8px 10px;vertical-align:top;line-height:1.55;",
+  /* 네이버 스마트에디터 ONE은 <thead>/<th>를 표로 인정하지 않는 경우가 있어 머리행도 <td>로 낸다 */
+  th: "border:1px solid #cfd6dd;background:#eef2f7;padding:8px 10px;font-weight:700;text-align:center;",
+  td: "border:1px solid #cfd6dd;padding:8px 10px;",
   code: "background:#f2f4f7;border-radius:4px;padding:1px 5px;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:.94em;",
   a: "color:#1264c4;text-decoration:underline;",
   pre: "margin:0 0 12px;padding:12px;background:#f7f9fb;border:1px solid #e3e7ec;border-radius:10px;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:13.5px;line-height:1.6;white-space:pre-wrap;",
   bullet: "margin:0 0 7px 0;padding-left:0;font-size:16px;line-height:1.7;color:#222;"
 };
+
+/* 이미 굵게 처리된 조각에서 바깥 <strong>만 벗겨 이중 중첩을 막는다 */
+function stripStrong(v) {
+  return String(v).replace(/^\s*<strong[^>]*>/, "").replace(/<\/strong>\s*$/, "");
+}
 
 function inlineMd(s) {
   let t = esc(s);
@@ -331,12 +337,18 @@ function mdToHtml(md) {
       i += 2;
       const rows = [];
       while (i < lines.length && /^\s*\|/.test(lines[i])) { rows.push(splitRow(lines[i])); i++; }
-      let html = `<table style="${ST.table}"><thead><tr>`;
-      head.forEach((c) => { html += `<th style="${ST.th}">${inlineMd(c)}</th>`; });
-      html += `</tr></thead><tbody>`;
+      /* 스마트에디터 ONE 호환: border/cellspacing/cellpadding 속성 + thead·th 없는 tbody 표 */
+      const cols = Math.max(head.length, ...rows.map((r) => r.length));
+      let html = `<table border="1" cellspacing="0" cellpadding="8" style="${ST.table}"><tbody>`;
+      html += `<tr>`;
+      for (let ci = 0; ci < cols; ci++) {
+        const v = ci < head.length ? inlineMd(head[ci]) : "";
+        html += `<td style="${ST.th}">${v ? `<strong>${stripStrong(v)}</strong>` : ""}</td>`;
+      }
+      html += `</tr>`;
       rows.forEach((r) => {
         html += `<tr>`;
-        head.forEach((_, ci) => { html += `<td style="${ST.td}">${inlineMd(r[ci] || "")}</td>`; });
+        for (let ci = 0; ci < cols; ci++) { html += `<td style="${ST.td}">${inlineMd(r[ci] || "")}</td>`; }
         html += `</tr>`;
       });
       html += `</tbody></table>`;
@@ -713,7 +725,9 @@ function copyBySelection(html, text) {
   const holder = document.createElement("div");
   holder.contentEditable = "true";
   holder.setAttribute("aria-hidden", "true");
-  holder.style.cssText = "position:fixed;left:-9999px;top:0;width:10px;height:10px;overflow:hidden;opacity:0;";
+  /* 폭 720px로 실제 레이아웃을 유지한 채 화면 밖에 둔다.
+     width:10px/overflow:hidden/opacity:0 이면 Chrome이 표 레이아웃을 뭉개거나 빈 내용으로 복사한다. */
+  holder.style.cssText = "position:fixed;left:-9999px;top:0;width:720px;background:#fff;color:#222;";
   holder.innerHTML = html || esc(text).replace(/\n/g, "<br>");
   document.body.appendChild(holder);
   const sel = window.getSelection();
@@ -725,7 +739,13 @@ function copyBySelection(html, text) {
   try { ok = document.execCommand("copy"); } catch (e) { ok = false; }
   sel.removeAllRanges();
   holder.remove();
-  return ok;
+  return !!ok;
+}
+
+/* 클립보드용 완전한 HTML 문서 껍데기 — Windows/Mac 클립보드(CF_HTML)와 스마트에디터 ONE이 표를 리치 HTML로 읽는다 */
+function wrapClipboardHtml(html) {
+  return '<!DOCTYPE html><html><head><meta charset="utf-8"></head><body><!--StartFragment-->'
+    + (html || "") + '<!--EndFragment--></body></html>';
 }
 
 async function copyPlain(text) {
@@ -739,16 +759,20 @@ async function copyPlain(text) {
 }
 
 async function copyRich(html, text) {
-  try {
-    if (navigator.clipboard && window.ClipboardItem && window.isSecureContext) {
+  const fragment = wrapClipboardHtml(html);
+  const isFile = (typeof location !== "undefined" && location.protocol === "file:");
+  /* file:// 에서는 clipboard.write()가 막히거나 표를 잃고, 보안 컨텍스트도 플랫폼마다 달라
+     선택 영역 복사(execCommand)로 바로 간다 */
+  if (!isFile && navigator.clipboard && window.ClipboardItem && window.isSecureContext) {
+    try {
       const item = new ClipboardItem({
-        "text/html": new Blob([html], { type: "text/html" }),
-        "text/plain": new Blob([text], { type: "text/plain" })
+        "text/html": new Blob([fragment], { type: "text/html" }),
+        "text/plain": new Blob([text || ""], { type: "text/plain" })
       });
       await navigator.clipboard.write([item]);
       return true;
-    }
-  } catch (e) { /* fall through */ }
+    } catch (e) { /* 실패하면 아래 선택 영역 복사로 넘어간다 */ }
+  }
   return copyBySelection(html, text);
 }
 
