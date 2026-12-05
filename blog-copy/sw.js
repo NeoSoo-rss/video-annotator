@@ -1,6 +1,6 @@
 /* 블로그·SNS 복붙기 — 오프라인에서도 열리도록 화면 파일만 캐시합니다.
    원고 데이터는 캐시/localStorage 밖으로 나가지 않으며, 서버로 보내지 않습니다. */
-const CACHE = "blogcopy-v1";
+const CACHE = "blogcopy-v2";
 const ASSETS = ["./", "./index.html", "./manifest.webmanifest", "./icon-192.png", "./icon-512.png"];
 
 self.addEventListener("install", (e) => {

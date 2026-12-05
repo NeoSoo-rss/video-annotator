@@ -301,12 +301,37 @@ function stripStrong(v) {
   return String(v).replace(/^\s*<strong[^>]*>/, "").replace(/<\/strong>\s*$/, "");
 }
 
+/* 연노랑 형광펜 마커 후보인가 — [4만 원] 같은 20자 이내 짧은 강조만, 사진·추천·링크 표시는 제외 */
+const HL_SKIP = /^(?:\s*$|사진\s*\d|사진\s|직접\s|추천\s|인용구|카드\s*\d|영상\s*\d)/;
+function isHighlightToken(inner) {
+  const t = String(inner || "");
+  if (!t || t.length > 20) return false;  /* 검사기와 같은 20자 기준 */
+  if (/[[\]\n]/.test(t)) return false;
+  if (HL_SKIP.test(t)) return false;
+  if (/\.(?:png|jpe?g|webp|gif)\s*$/i.test(t)) return false;
+  if (/https?:\/\//.test(t)) return false;
+  return true;
+}
+const HL_OPEN = '<span style="background-color:#fff8b2">';
+
+/* 본문에 형광펜 강조 토큰이 있으면 홈판 모드(빈 줄 보존)로 본다 */
+function hasHighlightTokens(md) {
+  const src = String(md || "").replace(/\[[^\]]+\]\([^)]+\)/g, "");
+  const re = /\[([^[\]\n]+)\]/g;
+  let m;
+  while ((m = re.exec(src))) { if (isHighlightToken(m[1])) return true; }
+  return false;
+}
+
 function inlineMd(s) {
   let t = esc(s);
   t = t.replace(/`([^`]+)`/g, "<code>$1</code>");
   t = t.replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, '<a href="$2">$1</a>');
   t = t.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
   t = t.replace(/(^|[^*])\*([^*\n]+)\*(?!\*)/g, "$1<em>$2</em>");
+  /* [텍스트] → 연노랑 형광펜 (링크 문법은 위에서 이미 소진) */
+  t = t.replace(/\[([^[\]\n]+)\]/g, (m, inner) =>
+    isHighlightToken(inner) ? HL_OPEN + inner + "</span>" : m);
   return t;
 }
 
@@ -323,13 +348,20 @@ function splitRow(line) {
 }
 
 function mdToHtml(md) {
+  const homeBoard = hasHighlightTokens(md);
   const lines = String(md || "").replace(/\r\n?/g, "\n").split("\n");
   const out = [];
   let i = 0;
   while (i < lines.length) {
     const line = lines[i];
 
-    if (/^\s*$/.test(line)) { i++; continue; }
+    /* 빈 줄: 원고에 쓴 빈 줄 수만큼 빈 문단을 남겨 문장 사이 1줄·문단 사이 2줄 간격을 그대로 살린다 */
+    if (/^\s*$/.test(line)) {
+      let k = 0;
+      while (i < lines.length && /^\s*$/.test(lines[i])) { k++; i++; }
+      if (homeBoard && out.length) for (let n = 0; n < k; n++) out.push("<p><br></p>");
+      continue;
+    }
 
     /* 코드 블록 */
     if (/^\s*```/.test(line)) {
@@ -422,6 +454,7 @@ function mdToHtml(md) {
     if (!buf.length) { buf.push(lines[i]); i++; }
     out.push(`<p>${buf.map((b) => inlineMd(b)).join("<br>")}</p>`);
   }
+  while (out.length && out[out.length - 1] === "<p><br></p>") out.pop();
   return out.join("\n");
 }
 
@@ -477,8 +510,9 @@ function mdToPlain(md) {
   let text = out.join("\n");
   text = text.replace(/\*\*/g, "").replace(/`/g, "");
   text = text.replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, (m, t, u) => (t.trim() === u.trim() ? u : t + " " + u));
+  /* [텍스트] 강조 괄호는 발행 화면에 안 보이므로 벗겨 낸다(사진·추천 표시는 그대로) */
+  text = text.replace(/\[([^[\]\n]+)\]/g, (m, inner) => (isHighlightToken(inner) ? inner : m));
   text = text.replace(/^\s*[·•]\s?/gm, "· ");
-  text = text.replace(/\n{3,}/g, "\n\n");
   return text.trim();
 }
 
@@ -541,13 +575,20 @@ function sectionText(secs, idx) {
   if (f !== null && f.trim()) return f.replace(/[ \t]+$/gm, "").trim();
   const out = [];
   let inFence = false;
+  /* 홈판 모드(강조 마커가 있는 본문)는 원고에 쓴 빈 줄 수를 그대로 살린다 — 문장 사이 1줄·문단 사이 2줄 */
+  const homeBoard = hasHighlightTokens(lines.join("\n"));
   for (const ln of lines) {
     if (/^\s*```/.test(ln)) { inFence = !inFence; continue; }
     if (inFence) { out.push(ln); continue; }
-    if (/^\s*$/.test(ln)) { if (out.length && out[out.length - 1] !== "") out.push(""); continue; }
+    if (/^\s*$/.test(ln)) {
+      if (homeBoard) { out.push(""); continue; }
+      if (out.length && out[out.length - 1] !== "") out.push("");
+      continue;
+    }
     out.push(ln);
   }
-  return out.join("\n").replace(/\n{3,}/g, "\n\n").trim();
+  const text = out.join("\n");
+  return (homeBoard ? text.replace(/[ \t]+$/gm, "") : text.replace(/\n{3,}/g, "\n\n")).trim();
 }
 
 function bestSection(secs, re, notRe) {
