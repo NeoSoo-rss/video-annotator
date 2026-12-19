@@ -1067,7 +1067,8 @@
     loadSeq: 0,          // 영상 로드 세대 번호 (늦게 도착한 이전 영상 이벤트 차단용)
     listeners: null,     // 현재 영상에 붙인 active 리스너 [이벤트, 함수] 목록
     cachedInitial: false,// 이번 영상의 최초 기기 저장을 이미 시작했는지
-    retryCount: 0,       // 오류 자동 재시도 횟수 (Android 디코더 1회성 오류 대응)
+    retryCount: 0,       // 오류 자동 재시도 횟수 (Android 디코더 1회성 오류 대응 — 최대 3회)
+    retrying: false,     // 오류 재시도로 디코더를 비우는 중 (그 사이 튀는 error 무시)
     reconnectCount: 0,   // 재생 실패 시 자동 소스 재연결 횟수 (영상마다 한 번)
     stallT: -1,          // 멈춤 감시: 마지막으로 본 재생 위치
     stallSince: 0,       // 그 위치가 멈춰 있기 시작한 시각
@@ -1346,7 +1347,7 @@
     var rec = {
       v: 1,
       name: file.name || 'video.mp4',
-      type: file.type || 'video/mp4',
+      type: inferVideoMime(file),
       lastModified: file.lastModified || Date.now(),
       size: storeBlob.size || file.size || 0,
       blob: storeBlob,
@@ -1385,7 +1386,7 @@
       var f = null;
       try {
         f = new File([rec.blob], rec.name || 'video.mp4', {
-          type: rec.type || rec.blob.type || 'video/mp4',
+          type: inferVideoMime({ type: rec.type || rec.blob.type || '', name: rec.name || 'video.mp4' }),
           lastModified: rec.lastModified || Date.now()
         });
       } catch(e){
@@ -1402,47 +1403,95 @@
   /* ---------------- video ---------------- */
   var ACCEPT_EXT = /\.(mp4|m4v|mov|webm|ogv|ogg|mkv|avi|wmv|flv|3gp)$/i;
 
-  var MEM_BLOB_MAX = 150 * 1024 * 1024;   // 이 크기 이하만 메모리 사본을 만든다
+  var MEM_BLOB_MAX = 250 * 1024 * 1024;   // 이 크기 이하만 메모리 사본을 만든다
+  var MEM_READ_CHUNK = 8 * 1024 * 1024;   // 메모리 사본은 8MB씩 나눠 읽는다 (한 번에 통째로 읽지 않는다)
+
+  /* 영상 MIME 보정 — 안드로이드 파일 선택기가 파일 타입(type)을 비워 두거나
+     application/octet-stream으로 넘겨도 <video>가 영상으로 인식하도록 확장자로 타입을 채운다. */
+  function inferVideoMime(f){
+    var t = '';
+    try { t = String((f && f.type) || '').trim().toLowerCase(); } catch(e){}
+    // 영상 타입이면 그대로. 단 video/quicktime(.mov)은 mp4로 바꿔 준다.
+    if (t.indexOf('video/') === 0 && t !== 'video/quicktime') return (f && f.type) || t;
+    var n = String((f && f.name) || '').toLowerCase();
+    var m = /\.([a-z0-9]+)$/.exec(n);
+    var ext = m ? m[1] : '';
+    if (ext === 'mp4' || ext === 'm4v' || ext === 'mov') return 'video/mp4';
+    if (ext === 'webm') return 'video/webm';
+    if (ext === 'ogv' || ext === 'ogg') return 'video/ogg';
+    if (ext === 'mkv') return 'video/x-matroska';
+    if (ext === '3gp') return 'video/3gpp';
+    return 'video/mp4';
+  }
 
   /* 파일 전체를 메모리 Blob으로 읽는다 (진행률 콜백: loaded, total).
+     8MB 청크로 나눠 순차로 읽어, 큰 파일을 한 번에 통째로 읽을 때의 메모리 부담과
+     content:// 스트림 장기 점유를 줄인다.
      반환한 Promise의 abort()로 중간에 그만둘 수 있다(안드로이드 content:// 읽기 중단). */
   function readFileToBlob(f, onProgress){
-    var reader = null;
+    var aborted = false;
+    var current = null;   // 진행 중인 FileReader (abort용)
+    var done = false;
+    var rejectFn = null;
     var p = new Promise(function(resolve, reject){
-      var done = false;
-      function ok(buf){
-        if (done) return;
-        done = true;
-        try { resolve(new Blob([buf], { type: f.type || 'video/mp4' })); }
-        catch(e){ reject(e); }
-      }
+      rejectFn = reject;
+      var total = f.size || 0;
+      var offset = 0;
+      var parts = [];
       function no(e){ if (done) return; done = true; reject(e || new Error('read failed')); }
-      try {
-        if (typeof FileReader === 'function'){
-          var fr = reader = new FileReader();
-          fr.onprogress = function(ev){
-            if (!onProgress) return;
-            var total = (ev.lengthComputable && ev.total) || f.size || 0;
-            try { onProgress(ev.loaded || 0, total); } catch(e){}
-          };
-          fr.onload = function(){ ok(fr.result); };
-          fr.onerror = function(){ no(fr.error); };
-          fr.onabort = function(){ no(new Error('aborted')); };
-          fr.readAsArrayBuffer(f);
+
+      function nextChunk(){
+        if (done) return;
+        if (aborted){ no(new Error('aborted')); return; }
+        if (offset >= total){
+          done = true;
+          try { resolve(new Blob(parts, { type: inferVideoMime(f) })); }
+          catch(e){ no(e); }
           return;
         }
-        f.arrayBuffer().then(ok, no);
-      } catch(e){ no(e); }
+        var end = Math.min(total, offset + MEM_READ_CHUNK);
+        var slice = null;
+        try { slice = f.slice(offset, end); } catch(e){ no(e); return; }
+        var got = function(buf){
+          current = null;
+          if (done) return;
+          if (aborted){ no(new Error('aborted')); return; }
+          parts.push(buf);
+          offset = end;
+          if (onProgress){ try { onProgress(offset, total); } catch(e){} }
+          nextChunk();
+        };
+        // Blob.arrayBuffer() 우선, 미지원 브라우저는 FileReader로 같은 조각을 읽는다
+        try {
+          if (slice && typeof slice.arrayBuffer === 'function'){
+            slice.arrayBuffer().then(got, function(e){ current = null; no(e); });
+            return;
+          }
+        } catch(e){}
+        try {
+          var fr = current = new FileReader();
+          fr.onload = function(){ got(fr.result); };
+          fr.onerror = function(){ current = null; no(fr.error); };
+          fr.onabort = function(){ current = null; no(new Error('aborted')); };
+          fr.readAsArrayBuffer(slice);
+        } catch(e){ current = null; no(e); }
+      }
+      try { nextChunk(); } catch(e){ no(e); }
     });
-    p.abort = function(){ try { if (reader && reader.abort) reader.abort(); } catch(e){} };
+    p.abort = function(){
+      aborted = true;
+      // 다음 청크로 넘어가지 않는다 — 읽고 있던 조각이 끝나면 got()이 aborted를 보고 중단한다
+      try { if (current && current.abort) current.abort(); } catch(e){}
+      if (!done && rejectFn){ done = true; try { rejectFn(new Error('aborted')); } catch(e){} }
+    };
     return p;
   }
 
   /* 메모리 사본 읽기는 넉넉히 잡되, content:// 스트림이 멈춘 채 끝나지 않으면
-     원본 스트림으로 물러난다(영상이 영영 안 열리는 일을 막는다). */
+     원본 스트림으로 물러난다(영상이 영영 안 열리는 일을 막는다). 250MB까지 최대 60초. */
   function memReadTimeout(f){
     var mb = Math.ceil((f.size || 0) / (1024 * 1024));
-    return 8000 + Math.min(22000, mb * 200);
+    return 12000 + Math.min(48000, mb * 220);
   }
 
   function looksLikeVideo(f){
@@ -1486,7 +1535,8 @@
     S.stallT = -1;
     S.stallNudged = false;
     S.stallBusy = false;
-    S.retryCount = 0;          // 오류 자동 재시도 횟수 (한 번만)
+    S.retryCount = 0;          // 오류 자동 재시도 횟수 (최대 3회)
+    S.retrying = false;        // 이전 영상의 재시도 중 플래그가 남지 않게
     S.reconnectCount = 0;      // 재생 실패 자동 소스 재연결 횟수 (영상마다 한 번)
     S.pendingPos = opts.restPos || 0;
     S.duration = 0;
@@ -1529,10 +1579,10 @@
     /* 안드로이드 content:// 파일은 <video>가 직접 읽는 스트림이 끊겨 재생이 멈춘다.
        그래서 처음부터 원본을 <video>에 물리지 않고, 먼저 메모리에 통째로 받아 Blob을 만든 뒤
        그 Blob으로 재생한다. 재연결·멈춤 복구도 이 메모리 사본으로만 한다. */
-    var canMem = !S.fromCache && typeof f.arrayBuffer === 'function'
+    var canMem = !S.fromCache && typeof f.slice === 'function'
                  && f.size > 0 && f.size <= MEM_BLOB_MAX;
     if (!canMem){
-      // 기기 복원본(이미 Blob), 150MB 초과, 읽기를 지원하지 않는 파일은 원본 그대로 연다
+      // 기기 복원본(이미 Blob), 250MB 초과, 읽기를 지원하지 않는 파일은 원본 그대로 연다
       attachSource(URL.createObjectURL(f), myLoad);
       return;
     }
@@ -1563,7 +1613,7 @@
       if (myLoad !== S.loadSeq || S.file !== f) return;   // 그사이 다른 영상을 열었다
       S.memPending = false;
       hideToast();
-      attachSource(URL.createObjectURL(f), myLoad);   // 150MB 초과·읽기 실패 시의 기존 경로
+      attachSource(URL.createObjectURL(f), myLoad);   // 250MB 초과·읽기 실패 시의 기존 경로
       saveState('대기');
     }
 
@@ -1622,7 +1672,12 @@
     tlBuf.style.width = '0%';
   }
 
+  // 오류 재시도 간격(ms) — 최대 3회. 안드로이드 디코더가 잠깐 비는 시간을 벌어 준다
+  var ERROR_RETRY_DELAYS = [400, 900, 1500];
+
   function onVideoError(mySeq){
+    // 재시도 직전 디코더를 비우는 동안(removeAttribute+load) 튀는 error는 무시한다
+    if (S.retrying) return;
     // 소스가 없거나 이미 지나간 로드의 중단(MEDIA_ERR_ABORTED=1)은 오류가 아니다.
     // error 객체가 비어 있으면 새 소스로 넘어가며 초기화된 것이므로 역시 무시한다.
     var err = video.error;
@@ -1632,19 +1687,37 @@
     // 이미 지나간 로드의 늦은 오류는 이번 영상과 무관하다
     if (mySeq !== undefined && mySeq !== S.loadSeq) return;
     var errCode = err && err.code ? err.code : 'unknown';
-    // Android 하드웨어 디코더 전환 시 정상 영상에도 error(code 4)가 한 번 튀는 경우가 있다.
-    // 바로 오류로 단정하지 않고 같은 소스로 1회만 다시 로드해 본다.
+    // Android 하드웨어 디코더 전환 시 정상 영상에도 error(code 4)가 튀는 경우가 있다.
+    // 바로 오류로 단정하지 않고 디코더를 한 번 비운 뒤 새 주소(새 objectURL)로 다시 붙여
+    // 최대 3회(0.4→0.9→1.5초)까지 시도한다.
     // (error 리스너는 { once } 없이 붙어 있으므로 재시도 후에도 그대로 살아 있다)
-    if ((S.retryCount || 0) < 1 && S.objectUrl){
-      S.retryCount = (S.retryCount || 0) + 1;
-      setTimeout(function(){
-        if (mySeq !== undefined && mySeq !== S.loadSeq) return;
-        if (!S.objectUrl) return;
-        video.src = S.objectUrl;
+    var n = S.retryCount || 0;
+    if (n < ERROR_RETRY_DELAYS.length){
+      var srcObj = S.memBlob || S.file;
+      var newUrl = null;
+      if (srcObj){ try { newUrl = URL.createObjectURL(srcObj); } catch(e){ newUrl = null; } }
+      if (newUrl){
+        S.retryCount = n + 1;
+        S.retrying = true;
+        var prevUrl = S.objectUrl;
+        // 디코더를 한 번 비운다 (여기서 바로 튀는 error는 S.retrying으로 무시된다)
+        try { video.removeAttribute('src'); } catch(e){}
         try { video.load(); } catch(e){}
-      }, 250);
-      return;
+        setTimeout(function(){
+          S.retrying = false;
+          // 그사이 사용자가 다른 영상을 열었으면 즉시 중단한다
+          if (mySeq !== undefined && mySeq !== S.loadSeq){ try { URL.revokeObjectURL(newUrl); } catch(e){} return; }
+          if (!S.file){ try { URL.revokeObjectURL(newUrl); } catch(e){} return; }
+          S.objectUrl = newUrl;
+          // 기존 주소는 곧바로 회수하지 않는다 (Android가 늦게 aborted error를 던진다)
+          if (prevUrl && prevUrl !== newUrl) setTimeout(function(){ try { URL.revokeObjectURL(prevUrl); } catch(e){} }, 3000);
+          video.src = newUrl;
+          try { video.load(); } catch(e){}
+        }, ERROR_RETRY_DELAYS[n]);
+        return;
+      }
     }
+    S.retrying = false;
     toast('이 영상은 브라우저가 재생할 수 없습니다. H.264 MP4나 WebM으로 변환해 주세요. (오류 코드: ' + errCode + ')', null, null, 6000);
     // 이전 영상의 길이·재생 위치가 남지 않게 정리
     S.duration = 0;
@@ -2707,6 +2780,7 @@
     S.fromCache = false;
     S.cachedInitial = false;
     S.retryCount = 0;
+    S.retrying = false;
     S.reconnectCount = 0;
     S.stallT = -1; S.stallSince = 0; S.stallNudged = false; S.stallBusy = false;
     S.stallCount = 0; S.stallWindowAt = 0; S.stallGaveUp = false;
